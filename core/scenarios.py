@@ -173,23 +173,51 @@ def find_clickable_product_items(device):
     return candidates
 
 
+CATEGORY_HEADINGS = ("shop top categories", "shop by category")
+
+
 def find_category_tiles(device):
-    """Các ô danh mục trong khối 'Shop top categories' đang hiển thị: [(x, y, tên)]."""
+    """
+    Các ô danh mục con đang hiển thị: [(x, y, tên)].
+    - Trang /d/ (Fashion): node 'Shop top categories' chứa các ô (content-desc = tên).
+    - Trang /b/ (Electronics, Home & Garden): tiêu đề 'Shop by Category' rồi một ListView chứa các ô (text = tên).
+    """
     w, h = _get_dim(device)
     top, bottom = int(h * 0.15), int(h * 0.85)
+    nodes = device.ui_nodes()
     tiles = []
-    for container in device.ui_nodes():
-        if (container.get("text") or "").strip().lower() != "shop top categories":
-            continue
-        for n in container.iter("node"):
-            name = (n.get("content-desc") or "").strip()
-            b = _bounds(n)
-            if not name or name.lower() == "shop top categories" or n.get("clickable") != "true" or not b:
-                continue
-            cx, cy = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
-            if top <= cy <= bottom and all(t[2] != name for t in tiles):
-                tiles.append((cx, cy, name))
+
+    def add(node, name):
+        b = _bounds(node)
+        if not name or name.lower() in CATEGORY_HEADINGS or node.get("clickable") != "true" or not b:
+            return
+        cx, cy = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
+        if top <= cy <= bottom and all(t[2] != name for t in tiles):
+            tiles.append((cx, cy, name))
+
+    for idx, node in enumerate(nodes):
+        text = (node.get("text") or "").strip().lower()
+        desc = (node.get("content-desc") or "").strip().lower()
+        if text in CATEGORY_HEADINGS and len(list(node.iter("node"))) > 1:
+            for n in node.iter("node"):
+                add(n, (n.get("content-desc") or "").strip())
+        elif desc in CATEGORY_HEADINGS or text in CATEGORY_HEADINGS:
+            for following in nodes[idx + 1: idx + 8]:
+                if (following.get("class") or "").endswith("ListView"):
+                    for n in following:
+                        add(n, (n.get("text") or "").strip())
+                    break
     return tiles
+
+
+def tap_search_button(device):
+    """Bấm nút tìm kiếm của eBay nếu thấy trên giao diện. Trả về True nếu đã bấm."""
+    for n in device.ui_nodes():
+        label = ((n.get("text") or "") + " " + (n.get("content-desc") or "")).strip().lower()
+        if label in ("search ebay", "search") and n.get("clickable") == "true" and _bounds(n):
+            device.tap_node(n)
+            return True
+    return False
 
 
 def open_visible_product(device, watch_state=None, viewed=None, prefer_random=False):
@@ -262,7 +290,7 @@ def explore_category_flow(device, category_name="Fashion", watch_state=None):
     cat = category_name or "Fashion"
     ensure_browser_foreground(device)
     
-    # 1. Thao tác vuốt ngang thanh Category Tags bar (khung đỏ ở trang chủ - Ảnh 1)
+    # 1. Vuốt ngang thanh Category Tags trên trang chủ
     print(f"[{device.device_id}] Vuốt ngang lướt xem thanh Category Tags trên trang chủ...")
     y_tag_bar = int(h * random.uniform(0.260, 0.275))
     start_x = int(w * random.uniform(0.82, 0.88))
@@ -271,7 +299,7 @@ def explore_category_flow(device, category_name="Fashion", watch_state=None):
     device.swipe(start_x, y_tag_bar, end_x, y_tag_bar + random.randint(-5, 5), duration)
     sleep(random.uniform(2.0, 3.0))
     
-    # 2. Bấm chọn Category Tag (Fashion)
+    # 2. Bấm thanh Category Tags rồi mở trang danh mục đã chọn
     print(f"[{device.device_id}] Bấm chọn Category Tag: '{cat}' trên thanh tags...")
     tap_x = int(w * random.uniform(0.60, 0.72))
     device.tap(tap_x, y_tag_bar)
@@ -283,7 +311,7 @@ def explore_category_flow(device, category_name="Fashion", watch_state=None):
     ensure_browser_foreground(device)
     handle_captcha_if_needed(device)
     
-    # 3. Cuộn tới khối 'Shop top categories' và bấm một ô danh mục con dựa trên cây giao diện
+    # 3. Cuộn tới khối 'Shop top categories' / 'Shop by category' và bấm một ô danh mục con dựa trên cây giao diện
     tiles = []
     for attempt in range(5):
         tiles = find_category_tiles(device)
@@ -296,7 +324,7 @@ def explore_category_flow(device, category_name="Fashion", watch_state=None):
     entered_subcat = False
     if tiles:
         tile = random.choice(tiles)
-        print(f"[{device.device_id}] Bấm danh mục con '{tile[2]}' trong 'Shop top categories'...")
+        print(f"[{device.device_id}] Bấm danh mục con '{tile[2]}' trong '{cat}'...")
         device.tap(tile[0], tile[1])
         start_time = time.monotonic()
         while time.monotonic() - start_time < 8.0:
@@ -305,7 +333,7 @@ def explore_category_flow(device, category_name="Fashion", watch_state=None):
                 entered_subcat = True
                 break
     else:
-        print(f"[{device.device_id}] Không thấy 'Shop top categories', ở lại trang '{cat}'.")
+        print(f"[{device.device_id}] Không thấy ô danh mục con, ở lại trang '{cat}'.")
 
     if entered_subcat:
         print(f"[{device.device_id}] ĐÃ XÁC NHẬN: Vào danh mục con thành công!")
@@ -345,11 +373,9 @@ def explore_category_flow(device, category_name="Fashion", watch_state=None):
         sleep(random.uniform(1.2, 1.8))
     sleep(random.uniform(2.0, 3.0))
     
-    # 10. Bấm vào biểu tượng tìm kiếm kính lúp ở đầu trang (Ảnh 2: X ~ 58%, Y ~ 16%)
-    print(f"[{device.device_id}] Chạm vào nút tìm kiếm ở đầu trang danh mục...")
-    search_icon_x = int(w * random.uniform(0.55, 0.62))
-    search_icon_y = int(h * random.uniform(0.15, 0.18))
-    device.tap(search_icon_x, search_icon_y)
+    # 10. Bấm nút tìm kiếm ở đầu trang (đọc từ giao diện; không thấy thì bước tìm kiếm tự mở URL)
+    if tap_search_button(device):
+        print(f"[{device.device_id}] Chạm vào nút tìm kiếm ở đầu trang danh mục...")
     sleep(random.uniform(1.5, 2.5))
 
 
@@ -423,7 +449,7 @@ def warmup_home(device, seconds=3):
         sleep(0.3)
 
 
-def run_device_session(device, keyword=None, duration_seconds=None, add_watchlist=False):
+def run_device_session(device, keyword=None, duration_seconds=None, add_watchlist=False, category="Fashion"):
     """Quản lý toàn bộ một phiên làm việc của thiết bị trên eBay Web."""
     token = deadline.set(time.monotonic() + duration_seconds if duration_seconds else None)
     succeeded = False
@@ -438,13 +464,13 @@ def run_device_session(device, keyword=None, duration_seconds=None, add_watchlis
     watch_state = {"remaining": 1 if add_watchlist else 0}
     try:
         browser_info = getattr(device, "detected_browser", None) or "Default"
-        print(f"[{device.device_id}] Bắt đầu phiên eBay Web; Trình duyệt: {browser_info}; Từ khóa: {unique}")
+        print(f"[{device.device_id}] Bắt đầu phiên eBay Web; Trình duyệt: {browser_info}; Danh mục: {category}; Từ khóa: {unique}")
         
         # 1. Mở trang chủ eBay (chỉ dừng 3s chờ tải trang)
         warmup_home(device, seconds=3)
         
-        # 2. Bấm chọn Category Tag trên trang chủ (Fashion) và lướt 'Shop top categories'
-        explore_category_flow(device, category_name="Fashion", watch_state=watch_state)
+        # 2. Mở danh mục đã chọn, vào một danh mục con và xem sản phẩm
+        explore_category_flow(device, category_name=category, watch_state=watch_state)
         
         # 3. Tìm kiếm theo danh sách từ khóa được cung cấp
         first, rest = unique[0], unique[1:]

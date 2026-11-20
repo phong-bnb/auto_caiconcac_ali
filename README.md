@@ -98,6 +98,11 @@ Watchlist hỗ trợ các nhãn tiếng Anh nêu trên; chưa xác nhận trên 
   python main.py --browser firefox --minutes 4
   ```
   Hỗ trợ `firefox`, `chrome`, `opera`, `brave`, `samsung` hoặc tên package Android.
+  Chọn danh mục xem trước khi tìm kiếm bằng `--category` (mặc định `Fashion`):
+  ```bash
+  python main.py --browser firefox --category "Home & Garden"
+  ```
+  Các danh mục: `Fashion`, `Home & Garden`, `Electronics` (khai báo trong `BROWSE_CATEGORIES` ở `config.py`).
   Nên bật **Stay awake** trong Tùy chọn nhà phát triển để màn hình không tắt khi đang chạy.
 
 * **Chạy lặp lại nhiều vòng (Ví dụ: mỗi máy thực hiện 3 phiên duyệt sản phẩm)**:

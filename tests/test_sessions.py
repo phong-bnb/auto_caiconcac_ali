@@ -185,7 +185,7 @@ class SessionTests(unittest.TestCase):
         from main import worker_task
         with patch("main.ADBDevice") as device, patch("main.run_device_session", return_value=True) as run:
             self.assertTrue(worker_task("test", {"keywords": ["naruto", "watch"], "watchlist": True}, 15))
-            run.assert_called_once_with(device.return_value, ["naruto", "watch"], 900, add_watchlist=True)
+            run.assert_called_once_with(device.return_value, ["naruto", "watch"], 900, add_watchlist=True, category="Fashion")
 
     def test_find_clickable_product_items_uses_item_cards(self):
         import xml.etree.ElementTree as ET

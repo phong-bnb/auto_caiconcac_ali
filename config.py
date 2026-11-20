@@ -22,13 +22,16 @@ EBAY_SEARCH_URL = "https://www.ebay.com/sch/i.html?_nkw={keyword}"
 # Danh mục Category Tags trên trang chủ eBay (loại trừ eBay Live)
 EBAY_CATEGORIES = {
     "Fashion": "https://www.ebay.com/d/fashion",
-    "Electronics": "https://www.ebay.com/b/Electronics/bn_70002599",
+    "Electronics": "https://www.ebay.com/b/Electronics/bn_7000259124",
     "Collectibles": "https://www.ebay.com/b/Collectibles-Art/bn_7000259855",
-    "Home & Garden": "https://www.ebay.com/b/Home-Garden/bn_7000259847",
+    "Home & Garden": "https://www.ebay.com/b/Home-Garden/11700/bn_1853126",
     "Motors": "https://www.ebay.com/b/Auto-Parts-and-Vehicles/6000/bn_1865334",
     "Watches": "https://www.ebay.com/b/Wristwatches/31387/bn_2408451",
     "Sneakers": "https://www.ebay.com/b/Sneakers/bn_7000259856"
 }
+
+# Danh mục có thể chọn bằng --category (đã kiểm tra trên điện thoại với Firefox)
+BROWSE_CATEGORIES = ["Fashion", "Home & Garden", "Electronics"]
 
 # Từ khóa nhận diện trang Captcha / Security Challenge
 CAPTCHA_KEYWORDS = [
