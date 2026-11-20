@@ -212,6 +212,14 @@ class SessionTests(unittest.TestCase):
         device.ui_nodes.return_value = [ET.Element("node", text="Buying Format filter button", bounds="[0,700][1440,800]")]
         self.assertEqual(find_clickable_product_items(device), [])
 
+    def test_leave_product_page_presses_back_until_off_pdp(self):
+        from core.scenarios import leave_product_page
+        device = Mock(device_id="test")
+        device.is_on_product_page.side_effect = [True, False]
+        with patch("core.scenarios.sleep"):
+            self.assertTrue(leave_product_page(device))
+        self.assertEqual(device.press_back.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

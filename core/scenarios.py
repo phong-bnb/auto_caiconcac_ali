@@ -93,11 +93,21 @@ def view_product_detail(device, watch_state=None):
         device.swipe(sx, sy, ex, ey, dur)
         random_delay(DELAYS["between_swipes"])
             
-    # 5. Bấm nút Back đúng 1 lần để quay lại trang trước
+    # 5. Bấm Back để quay lại danh sách; nếu Back chỉ đóng gallery/banner thì bấm thêm (tối đa 3 lần)
     sleep(random.uniform(1.5, 2.5))
-    device.press_back()
-    sleep(random.uniform(2.5, 4.0))
+    leave_product_page(device)
     ensure_browser_foreground(device)
+
+
+def leave_product_page(device, max_presses=3):
+    """Bấm Back cho tới khi rời trang chi tiết sản phẩm. Trả về True nếu đã rời."""
+    for attempt in range(max_presses):
+        device.press_back()
+        sleep(random.uniform(2.5, 4.0))
+        if device.is_on_product_page() is not True:
+            return True
+        print(f"[{device.device_id}] Vẫn ở trang sản phẩm sau Back lần {attempt + 1}, bấm Back thêm...")
+    return False
 
 
 ITEM_CARD_ID = re.compile(r"^item[0-9a-f]+$")
@@ -356,6 +366,8 @@ def browse_search_results(device, watch_state=None):
     for idx in range(num_products_to_view):
         print(f"[{device.device_id}] Đang duyệt danh sách (Sản phẩm {idx + 1}/{num_products_to_view})...")
         handle_captcha_if_needed(device)
+        if device.is_on_product_page() is True:
+            leave_product_page(device)
 
         # Bấm mở sản phẩm thật sự đang hiển thị (không đoán tọa độ)
         if open_visible_product(device, watch_state, viewed):

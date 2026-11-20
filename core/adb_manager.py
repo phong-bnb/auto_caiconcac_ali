@@ -110,6 +110,8 @@ class ADBDevice:
         try:
             output = self.execute_cmd(["shell", "pm", "path", package_name])
             return "package:" in output
+        except SessionExpired:
+            raise
         except Exception:
             return False
 
