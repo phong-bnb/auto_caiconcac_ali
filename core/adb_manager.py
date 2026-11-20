@@ -35,10 +35,15 @@ def adb_path():
 
 
 class ADBDevice:
-    def __init__(self, device_id):
+    def __init__(self, device_id, browser=None):
         self.device_id = device_id
         self.width, self.height = self.get_screen_size()
-        self.detected_browser = self.detect_browser()
+        if browser:
+            if not self.is_package_installed(browser):
+                raise RuntimeError(f"Chưa cài trình duyệt {browser} trên máy {device_id}")
+            self.detected_browser = browser
+        else:
+            self.detected_browser = self.detect_browser()
         
     def execute_cmd(self, command: Sequence[str], timeout=15):
         """Gửi 1 lệnh ADB tới thiết bị."""

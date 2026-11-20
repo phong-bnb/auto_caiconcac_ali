@@ -32,16 +32,26 @@ def single_instance(lock_path=None):
             msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-def worker_task(device_id, keyword, minutes):
+BROWSER_ALIASES = {
+    "firefox": "org.mozilla.firefox",
+    "chrome": "com.android.chrome",
+    "opera": "com.opera.browser",
+    "brave": "com.brave.browser",
+    "samsung": "com.sec.android.app.sbrowser",
+}
+
+
+def worker_task(device_id, keyword, minutes, browser=None):
     try:
-        return run_device_session(ADBDevice(device_id), keyword["keywords"], minutes * 60,
+        device = ADBDevice(device_id, browser=browser) if browser else ADBDevice(device_id)
+        return run_device_session(device, keyword["keywords"], minutes * 60,
                                   add_watchlist=keyword["watchlist"])
     except Exception as exc:
         print(f"[{device_id}] Failed: {exc}", flush=True)
         return False
 
 
-def run_once(minutes, max_workers, prompt_timeout):
+def run_once(minutes, max_workers, prompt_timeout, browser=None):
     keyword = ask_keyword(minutes, prompt_timeout)
     if keyword is None:
         print("Session skipped: dialog closed or timed out.", flush=True)
@@ -52,7 +62,7 @@ def run_once(minutes, max_workers, prompt_timeout):
         return "failed"
     print(f"Running {minutes:g} minutes on {len(devices)} devices. Keyword: {keyword}", flush=True)
     with ThreadPoolExecutor(max_workers=min(max_workers, len(devices))) as executor:
-        futures = [executor.submit(worker_task, device, keyword, minutes) for device in devices]
+        futures = [executor.submit(worker_task, device, keyword, minutes, browser) for device in devices]
         results = [future.result() for future in futures]
     print(f"Finished: {sum(results)}/{len(results)} devices without reported errors. UI outcomes are not fully verified.", flush=True)
     return "completed" if all(results) else "failed"
@@ -67,20 +77,22 @@ def main():
     parser.add_argument("--minutes", type=float, default=SCHEDULE["session_minutes"])
     parser.add_argument("--loops", type=int, default=1, help="Immediate sessions; a fresh keyword popup for each")
     parser.add_argument("--max-workers", type=int, default=25)
+    parser.add_argument("--browser", help="firefox, chrome, opera, brave, samsung hoặc tên package Android")
     args = parser.parse_args()
     if not 0 < args.minutes <= 1440 or args.loops < 1 or args.max_workers < 1:
         parser.error("minutes must be in (0, 1440]; loops and max-workers must be >= 1")
     if args.schedule and args.loops != 1:
         parser.error("Do not combine --loops with --schedule")
+    browser = BROWSER_ALIASES.get((args.browser or "").lower(), args.browser)
     settings = dict(SCHEDULE, session_minutes=args.minutes)
     try:
         with single_instance():
             if args.schedule:
                 print("Waiting for schedule. Keep this process open and PC awake.", flush=True)
-                run_scheduler(settings, lambda timeout: run_once(args.minutes, args.max_workers, timeout))
+                run_scheduler(settings, lambda timeout: run_once(args.minutes, args.max_workers, timeout, browser))
             else:
                 for _ in range(args.loops):
-                    run_once(args.minutes, args.max_workers, settings["prompt_timeout_seconds"])
+                    run_once(args.minutes, args.max_workers, settings["prompt_timeout_seconds"], browser)
     except KeyboardInterrupt:
         print("Stopping. Active workers finish at their session deadline.")
     except Exception as exc:
