@@ -187,17 +187,30 @@ class SessionTests(unittest.TestCase):
             self.assertTrue(worker_task("test", {"keywords": ["naruto", "watch"], "watchlist": True}, 15))
             run.assert_called_once_with(device.return_value, ["naruto", "watch"], 900, add_watchlist=True)
 
-    def test_find_clickable_product_items_parses_bounds(self):
+    def test_find_clickable_product_items_uses_item_cards(self):
         import xml.etree.ElementTree as ET
         from core.scenarios import find_clickable_product_items
-        device = Mock(device_id="test", width=1080, height=2400)
-        device.ui_nodes.return_value = [
-            ET.Element("node", text="Vintage leather jacket men brown", bounds="[0,1000][1080,1200]"),
-            ET.Element("node", text="Sort by price", bounds="[0,1300][1080,1400]"),
-            ET.Element("node", text="Too high on screen item title", bounds="[0,0][1080,100]"),
-        ]
+        root = ET.fromstring(
+            '<hierarchy>'
+            '<node class="android.view.View" text="Department (1)" bounds="[0,700][700,800]"/>'
+            '<node class="android.view.View" resource-id="item1d90eb6eb8" text="Soft Men T-Shirt Organic" bounds="[0,738][1440,1708]">'
+            '<node class="android.widget.Image" text="Soft Men T-Shirt Organic" bounds="[28,766][452,1190]"/>'
+            '</node>'
+            '<node class="android.view.View" resource-id="itemc39835ce1a" text="Clipped at top" bounds="[0,0][1440,300]">'
+            '<node class="android.widget.Image" text="Clipped at top shirt" bounds="[28,0][452,301]"/>'
+            '</node>'
+            '</hierarchy>')
+        device = Mock(device_id="test", width=1440, height=2960)
+        device.ui_nodes.return_value = list(root.iter("node"))
         self.assertEqual(find_clickable_product_items(device),
-                         [(540, 1100, "Vintage leather jacket men brown")])
+                         [(240, 978, "Soft Men T-Shirt Organic")])
+
+    def test_no_products_means_no_tap(self):
+        import xml.etree.ElementTree as ET
+        from core.scenarios import find_clickable_product_items
+        device = Mock(device_id="test", width=1440, height=2960)
+        device.ui_nodes.return_value = [ET.Element("node", text="Buying Format filter button", bounds="[0,700][1440,800]")]
+        self.assertEqual(find_clickable_product_items(device), [])
 
 
 if __name__ == "__main__":

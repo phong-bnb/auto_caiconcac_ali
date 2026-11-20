@@ -37,6 +37,10 @@ def _get_dim(device):
 def ensure_browser_foreground(device):
     """Đảm bảo trình duyệt luôn ở màn hình trước nếu lỡ bị thu nhỏ."""
     try:
+        device.wake_screen()
+    except Exception:
+        pass
+    try:
         browser = getattr(device, "detected_browser", None) or "com.opera.browser"
         device.launch_app(browser)
     except Exception:
@@ -96,37 +100,71 @@ def view_product_detail(device, watch_state=None):
     ensure_browser_foreground(device)
 
 
+ITEM_CARD_ID = re.compile(r"^item[0-9a-f]+$")
+
+
+def _bounds(node):
+    b = list(map(int, re.findall(r"\d+", node.get("bounds") or "")))
+    if len(b) == 4 and b[2] > b[0] and b[3] > b[1]:
+        return b
+    return None
+
+
 def find_clickable_product_items(device):
     """
-    Quét trực tiếp cây giao diện (UI hierarchy) để lấy tọa độ pixel chuẩn xác 100% của các sản phẩm đang hiển thị trên màn hình.
-    Loại bỏ hoàn toàn việc bấm trượt vào khoảng trống giữa 2 sản phẩm.
+    Tìm các sản phẩm đang hiển thị trên màn hình từ cây giao diện.
+    1. Ưu tiên thẻ sản phẩm eBay (resource-id dạng item<hex>), bấm vào ảnh thumbnail của thẻ.
+    2. Nếu không có, lấy các ảnh (Image) có alt text đủ dài — thường là tên sản phẩm.
+    Không có sản phẩm nào thì trả về [] để không bấm bừa vào nút lọc/banner.
     """
     w, h = _get_dim(device)
+    top, bottom = int(h * 0.15), int(h * 0.85)
     nodes = device.ui_nodes()
     candidates = []
-    
-    ignored_keywords = [
-        "results", "filter", "sort", "feedback", "shipping", "located in",
-        "free delivery", "buy it now", "pre-owned", "brand new", "delivery",
-        "watchers", "sold", "authenticity", "guarantee", "sponsored",
-        "save up to", "my ebay", "menu", "search", "shop top", "sign in"
-    ]
-    
-    for n in nodes:
-        text = (n.get("text") or "").strip()
-        bounds_str = n.get("bounds") or ""
-        bounds = list(map(int, re.findall(r"\d+", bounds_str)))
-        if len(bounds) == 4 and bounds[2] > bounds[0] and bounds[3] > bounds[1]:
-            cx = (bounds[0] + bounds[2]) // 2
-            cy = (bounds[1] + bounds[3]) // 2
-            # Chỉ lấy các sản phẩm nằm trong vùng hiển thị an toàn (20% đến 80% chiều cao màn hình)
-            if int(h * 0.20) <= cy <= int(h * 0.80):
-                t_lower = text.lower()
-                if len(text) >= 12 and not any(k in t_lower for k in ignored_keywords):
-                    candidates.append((cx, cy, text))
-                    
+    seen = set()
+
+    def add(node, title):
+        b = _bounds(node)
+        if not b or b[3] - b[1] < 80:
+            return
+        cx, cy = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
+        if top <= cy <= bottom and title not in seen:
+            seen.add(title)
+            candidates.append((cx, cy, title))
+
+    for card in nodes:
+        if not ITEM_CARD_ID.match(card.get("resource-id") or ""):
+            continue
+        title = (card.get("text") or "").strip()
+        targets = [n for n in card.iter("node")
+                   if (n.get("class") or "").endswith("Image") and len((n.get("text") or "").strip()) >= 12]
+        if targets:
+            add(targets[0], title or targets[0].get("text").strip())
+
+    if not candidates:
+        ignored = ("sponsored", "ebay live", "shop ", "sign in", "logo", "banner")
+        for n in nodes:
+            text = (n.get("text") or "").strip()
+            if ((n.get("class") or "").endswith("Image") and len(text) >= 20
+                    and not any(k in text.lower() for k in ignored)):
+                add(n, text)
+
     candidates.sort(key=lambda item: item[1])
     return candidates
+
+
+def open_visible_product(device, watch_state=None, viewed=None, prefer_random=False):
+    """Mở một sản phẩm đang hiển thị (chưa xem trong lượt này). Trả về True nếu đã bấm."""
+    items = [i for i in find_clickable_product_items(device) if viewed is None or i[2] not in viewed]
+    if not items:
+        print(f"[{device.device_id}] Không thấy sản phẩm nào trên màn hình, bỏ qua lượt bấm.")
+        return False
+    target = random.choice(items) if prefer_random else items[0]
+    if viewed is not None:
+        viewed.add(target[2])
+    print(f"[{device.device_id}] Chọn sản phẩm: '{target[2][:45]}' tại ({target[0]}, {target[1]})")
+    open_product_and_view(device, target[0], target[1], watch_state)
+    return True
 
 
 def open_product_and_view(device, tap_x, tap_y, watch_state=None, max_wait_seconds=6):
@@ -255,9 +293,8 @@ def explore_category_flow(device, category_name="Fashion", watch_state=None):
     
     # 6. Bấm xem Sản phẩm 1 (cột trái, có hình ảnh và giá tiền) có xác thực PDP
     print(f"[{device.device_id}] Bấm chọn Sản phẩm 1 trong danh sách...")
-    prod1_x = int(w * random.uniform(0.20, 0.35))
-    prod1_y = int(h * random.uniform(0.60, 0.70))
-    open_product_and_view(device, prod1_x, prod1_y, watch_state)
+    viewed = set()
+    open_visible_product(device, watch_state, viewed, prefer_random=True)
     handle_captcha_if_needed(device)
     
     # 7. Cuộn nhẹ và bấm xem Sản phẩm 2 (cột phải) có xác thực PDP
@@ -266,9 +303,7 @@ def explore_category_flow(device, category_name="Fashion", watch_state=None):
     device.swipe(sx, sy, ex, ey, dur)
     sleep(random.uniform(2.0, 3.0))
     
-    prod2_x = int(w * random.uniform(0.65, 0.80))
-    prod2_y = int(h * random.uniform(0.60, 0.70))
-    open_product_and_view(device, prod2_x, prod2_y, watch_state)
+    open_visible_product(device, watch_state, viewed, prefer_random=True)
     handle_captcha_if_needed(device)
     
     # 8. Bấm Back để quay từ trang danh mục con về lại trang danh mục Fashion chính
@@ -317,32 +352,20 @@ def browse_search_results(device, watch_state=None):
         SESSION_LIMITS["max_products_per_session"]
     )
     
+    viewed = set()
     for idx in range(num_products_to_view):
         print(f"[{device.device_id}] Đang duyệt danh sách (Sản phẩm {idx + 1}/{num_products_to_view})...")
         handle_captcha_if_needed(device)
-        
-        # 1. Quét tìm các sản phẩm đang hiển thị thực tế trên màn hình
-        items = find_clickable_product_items(device)
-        
-        if items:
-            # Chọn sản phẩm hiển thị đẹp nhất trên màn hình
-            target = items[0]
-            tap_x, tap_y = target[0], target[1]
-            print(f"[{device.device_id}] Định vị chuẩn xác sản phẩm: '{target[2][:35]}...' tại ({tap_x}, {tap_y})")
-        else:
-            # Fallback nếu UI accessibility không quét được text
-            tap_x = int(w * random.uniform(0.55, 0.70))
-            tap_y = int(h * random.uniform(0.40, 0.48))
-            
-        # 2. Bấm mở và XÁC THỰC đã vào trang chi tiết trước khi đọc
-        open_product_and_view(device, tap_x, tap_y, watch_state)
-        sleep(random.uniform(2.5, 3.5))
-        
-        # 3. Cuộn trang xuống một đoạn an toàn để hiển thị các sản phẩm tiếp theo
+
+        # Bấm mở sản phẩm thật sự đang hiển thị (không đoán tọa độ)
+        if open_visible_product(device, watch_state, viewed):
+            sleep(random.uniform(2.5, 3.5))
+
+        # Cuộn xuống để hiện các sản phẩm tiếp theo
         sx, sy, ex, ey, dur = get_natural_swipe_coords(w, h, direction="up")
         device.swipe(sx, sy, ex, ey, dur)
         sleep(random.uniform(2.0, 3.0))
-        
+
     print(f"[{device.device_id}] Đã duyệt xong một nhóm sản phẩm.")
 
 
@@ -354,6 +377,10 @@ def homepage_feed_flow(device, watch_state=None):
 def warmup_home(device, seconds=3):
     """Mở trang chủ eBay và dừng nhẹ."""
     w, h = _get_dim(device)
+    try:
+        device.wake_screen()
+    except Exception:
+        pass
     device.open_home_feed()
     if seconds <= 5:
         print(f"[{device.device_id}] Đã mở trang chủ eBay, sẵn sàng chọn danh mục...", flush=True)

@@ -97,6 +97,10 @@ class ADBDevice:
         """Bấm nút Home."""
         self.execute_cmd(["shell", "input", "keyevent", "3"])
 
+    def wake_screen(self):
+        """Bật sáng màn hình nếu đang tắt (không làm gì nếu đã sáng; không mở khóa PIN)."""
+        self.execute_cmd(["shell", "input", "keyevent", "224"])
+
     def press_enter(self):
         """Bấm phím Enter (Gửi/Tìm kiếm)."""
         self.execute_cmd(["shell", "input", "keyevent", "66"])
@@ -138,10 +142,12 @@ class ADBDevice:
         if browser is None:
             browser = self.detect_browser()
         if browser:
+            # application_id giúp trình duyệt dùng lại cùng một tab thay vì mở tab mới mỗi lần
             self.execute_cmd([
                 "shell", "am", "start",
                 "-a", "android.intent.action.VIEW",
                 "-d", url,
+                "-e", "com.android.browser.application_id", browser,
                 browser,
             ])
         else:
@@ -236,7 +242,7 @@ class ADBDevice:
         nodes = self.ui_nodes()
         for n in nodes:
             res_id = n.get("resource-id") or ""
-            if "url_field" in res_id or "url_bar" in res_id or "location_bar" in res_id:
+            if any(k in res_id for k in ("url_field", "url_bar", "location_bar", "toolbar_url_view")):
                 return (n.get("text") or "").strip()
         return ""
 
