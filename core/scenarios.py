@@ -1,0 +1,414 @@
+"""
+Module chứa các kịch bản hành vi tự động (Scenarios) trên nền tảng eBay Web Mobile.
+Mô phỏng chu trình tương tác thực tế của người dùng:
+1. Mở trang chủ eBay trên trình duyệt web di động
+2. Bấm vào Category Tag (ví dụ: Fashion, Selling, Electronics...) trên trang chủ để xem danh mục
+3. Lướt xem các item trong category, bấm xem chi tiết 1-2 item, lướt ảnh, cuộn đọc mô tả rồi Back về
+4. Cuộn lên đầu trang danh mục
+5. Bắt đầu tìm kiếm theo danh sách từ khóa và duyệt sâu kết quả
+6. Tự động phát hiện Captcha và tạm dừng để người dùng xử lý trên điện thoại
+"""
+
+import random
+import re
+import time
+from core.session_timer import deadline, SessionExpired, sleep
+from core.human_motion import (
+    random_delay,
+    get_natural_swipe_coords,
+    get_natural_tap_coords
+)
+from core.captcha_handler import handle_captcha_if_needed
+from config import (
+    SEARCH_KEYWORDS,
+    EBAY_CATEGORIES,
+    DELAYS,
+    PROBABILITIES,
+    SESSION_LIMITS
+)
+
+
+def _get_dim(device):
+    w = device.width if isinstance(getattr(device, "width", None), (int, float)) else 1080
+    h = device.height if isinstance(getattr(device, "height", None), (int, float)) else 2400
+    return int(w), int(h)
+
+
+def ensure_browser_foreground(device):
+    """Đảm bảo trình duyệt luôn ở màn hình trước nếu lỡ bị thu nhỏ."""
+    try:
+        browser = getattr(device, "detected_browser", None) or "com.opera.browser"
+        device.launch_app(browser)
+    except Exception:
+        pass
+
+
+def view_product_detail(device, watch_state=None):
+    """
+    Kịch bản tương tác khi đang ở trang chi tiết sản phẩm trên web.
+    """
+    w, h = _get_dim(device)
+    ensure_browser_foreground(device)
+    print(f"[{device.device_id}] Đang xem chi tiết sản phẩm...")
+    
+    # Kiểm tra Captcha nếu có
+    if not handle_captcha_if_needed(device):
+        return
+    
+    # 1. Tạm dừng đọc tiêu đề & giá
+    sleep(random.uniform(3.0, 5.0))
+    if watch_state is not None and watch_state.get("remaining", 0) > 0:
+        status = device.add_to_watchlist()
+        print(f"[{device.device_id}] Watchlist: {status}")
+        if status in ("added", "unconfirmed"):
+            watch_state["remaining"] -= 1
+    
+    # 2. Xem album ảnh (nếu trúng xác suất)
+    if random.random() < PROBABILITIES["view_photo_gallery"]:
+        photo_count = random.randint(2, 3)
+        print(f"[{device.device_id}] Vuốt xem {photo_count} ảnh trong gallery.")
+        for _ in range(photo_count):
+            sx, sy, ex, ey, dur = get_natural_swipe_coords(w, h, direction="left")
+            device.swipe(sx, sy, ex, ey, dur)
+            random_delay(DELAYS["viewing_photo"])
+            
+    # 3. Cuộn nhẹ xuống đọc mô tả (1-2 lần an toàn trong vùng giữa màn hình)
+    if random.random() < PROBABILITIES["scroll_down_reviews"]:
+        scroll_times = random.randint(1, 2)
+        print(f"[{device.device_id}] Cuộn đọc thông tin mô tả sản phẩm.")
+        for _ in range(scroll_times):
+            sx, sy, ex, ey, dur = get_natural_swipe_coords(w, h, direction="up")
+            device.swipe(sx, sy, ex, ey, dur)
+            random_delay(DELAYS["between_swipes"])
+            
+        random_delay(DELAYS["reading_product"])
+        
+    # 4. Cuộn ngược lên trên một chút trong vùng an toàn
+    if random.random() < PROBABILITIES["scroll_back_up"]:
+        sx, sy, ex, ey, dur = get_natural_swipe_coords(w, h, direction="down")
+        device.swipe(sx, sy, ex, ey, dur)
+        random_delay(DELAYS["between_swipes"])
+            
+    # 5. Bấm nút Back đúng 1 lần để quay lại trang trước
+    sleep(random.uniform(1.5, 2.5))
+    device.press_back()
+    sleep(random.uniform(2.5, 4.0))
+    ensure_browser_foreground(device)
+
+
+def find_clickable_product_items(device):
+    """
+    Quét trực tiếp cây giao diện (UI hierarchy) để lấy tọa độ pixel chuẩn xác 100% của các sản phẩm đang hiển thị trên màn hình.
+    Loại bỏ hoàn toàn việc bấm trượt vào khoảng trống giữa 2 sản phẩm.
+    """
+    w, h = _get_dim(device)
+    nodes = device.ui_nodes()
+    candidates = []
+    
+    ignored_keywords = [
+        "results", "filter", "sort", "feedback", "shipping", "located in",
+        "free delivery", "buy it now", "pre-owned", "brand new", "delivery",
+        "watchers", "sold", "authenticity", "guarantee", "sponsored",
+        "save up to", "my ebay", "menu", "search", "shop top", "sign in"
+    ]
+    
+    for n in nodes:
+        text = (n.get("text") or "").strip()
+        bounds_str = n.get("bounds") or ""
+        bounds = list(map(int, re.findall(r"\d+", bounds_str)))
+        if len(bounds) == 4 and bounds[2] > bounds[0] and bounds[3] > bounds[1]:
+            cx = (bounds[0] + bounds[2]) // 2
+            cy = (bounds[1] + bounds[3]) // 2
+            # Chỉ lấy các sản phẩm nằm trong vùng hiển thị an toàn (20% đến 80% chiều cao màn hình)
+            if int(h * 0.20) <= cy <= int(h * 0.80):
+                t_lower = text.lower()
+                if len(text) >= 12 and not any(k in t_lower for k in ignored_keywords):
+                    candidates.append((cx, cy, text))
+                    
+    candidates.sort(key=lambda item: item[1])
+    return candidates
+
+
+def open_product_and_view(device, tap_x, tap_y, watch_state=None, max_wait_seconds=6):
+    """
+    Bấm mở sản phẩm và XÁC THỰC 100% đã vào trang chi tiết sản phẩm (PDP - ebay.com/itm/...) trước khi xem.
+    Nếu trang load lâu hoặc bấm trượt, sẽ tự động chờ và thử lại.
+    Nếu không mở được, sẽ KHÔNG bấm Back bừa bãi để tránh bị thoát ra ngoài.
+    """
+    w, h = _get_dim(device)
+    print(f"[{device.device_id}] Bấm mở sản phẩm tại ({tap_x}, {tap_y})...")
+    device.tap(tap_x, tap_y)
+    
+    # Chờ và nhận diện trạng thái xem đã vào PDP chưa
+    entered_pdp = False
+    start_time = time.monotonic()
+    while time.monotonic() - start_time < max_wait_seconds:
+        sleep(1.0)
+        if device.is_on_product_page():
+            entered_pdp = True
+            break
+            
+    # Nếu chưa vào (có thể do trang web load chậm hoặc bấm trượt), thử bấm lại vào ảnh thumbnail bên trái
+    if not entered_pdp:
+        print(f"[{device.device_id}] Đang chờ trang tải hoặc thử bấm lại vào sản phẩm...")
+        retry_x = int(w * 0.25)
+        retry_y = tap_y
+        device.tap(retry_x, retry_y)
+        retry_start = time.monotonic()
+        while time.monotonic() - retry_start < 5.0:
+            sleep(1.0)
+            if device.is_on_product_page():
+                entered_pdp = True
+                break
+                
+    if entered_pdp:
+        print(f"[{device.device_id}] ĐÃ XÁC NHẬN: Vào đúng trang chi tiết sản phẩm (PDP)!")
+        view_product_detail(device, watch_state)
+    else:
+        print(f"[{device.device_id}] Chưa vào được trang chi tiết sản phẩm (vẫn ở danh sách), bỏ qua không bấm Back.")
+
+
+def explore_category_flow(device, category_name="Fashion", watch_state=None):
+    """
+    Kịch bản khám phá Category Tag trên trang chủ (Ảnh 1 -> Ảnh 2 -> Ảnh 3 -> Ảnh 4/5):
+    1. Vuốt ngang trên thanh Category Tags bar ở trang chủ để lướt xem các tag.
+    2. Bấm chọn tag Fashion trên thanh tags để mở trang danh mục Fashion (Ảnh 2).
+    3. Cuộn đúng 3 lần để tới phần 'Shop top categories' (Ảnh 3).
+    4. Bấm chọn 1 danh mục (ví dụ: Men's / Designer handbags) để mở trang danh mục con.
+    5. Trên trang danh mục con: cuộn 3 lần xuống (qua banner/brand) để tới danh sách sản phẩm thật sự (Ảnh 5).
+    6. Bấm chọn Sản phẩm 1 -> XÁC NHẬN đã vào PDP -> xem chi tiết (ảnh, giá, mô tả) -> Back về danh sách.
+    7. Bấm chọn Sản phẩm 2 -> XÁC NHẬN đã vào PDP -> xem chi tiết -> Back về danh sách.
+    8. Bấm Back 1 lần nữa để quay về trang danh mục Fashion chính.
+    9. Cuộn ngược lên đầu trang danh mục Fashion (Ảnh 2) và chạm vào biểu tượng kính lúp tìm kiếm.
+    """
+    w, h = _get_dim(device)
+    cat = category_name or "Fashion"
+    ensure_browser_foreground(device)
+    
+    # 1. Thao tác vuốt ngang thanh Category Tags bar (khung đỏ ở trang chủ - Ảnh 1)
+    print(f"[{device.device_id}] Vuốt ngang lướt xem thanh Category Tags trên trang chủ...")
+    y_tag_bar = int(h * random.uniform(0.260, 0.275))
+    start_x = int(w * random.uniform(0.82, 0.88))
+    end_x = int(w * random.uniform(0.20, 0.28))
+    duration = random.randint(450, 600)
+    device.swipe(start_x, y_tag_bar, end_x, y_tag_bar + random.randint(-5, 5), duration)
+    sleep(random.uniform(2.0, 3.0))
+    
+    # 2. Bấm chọn Category Tag (Fashion)
+    print(f"[{device.device_id}] Bấm chọn Category Tag: '{cat}' trên thanh tags...")
+    tap_x = int(w * random.uniform(0.60, 0.72))
+    device.tap(tap_x, y_tag_bar)
+    sleep(random.uniform(2.0, 3.0))
+    
+    # Đảm bảo trang danh mục được mở
+    device.open_category(cat)
+    sleep(random.uniform(4.5, 6.0))
+    ensure_browser_foreground(device)
+    handle_captcha_if_needed(device)
+    
+    # 3. Cuộn đúng 3 lần an toàn để tới ngay phần 'Shop top categories' (Ảnh 3)
+    print(f"[{device.device_id}] Cuộn 3 lần tới phần 'Shop top categories' trong danh mục '{cat}'...")
+    for _ in range(3):
+        sx, sy, ex, ey, dur = get_natural_swipe_coords(w, h, direction="up")
+        device.swipe(sx, sy, ex, ey, dur)
+        sleep(random.uniform(2.0, 2.8))
+    
+    # 4. Bấm mở một danh mục con trong 'Shop top categories' có XÁC THỰC đổi trang
+    print(f"[{device.device_id}] Bấm chọn danh mục con trong 'Shop top categories'...")
+    tap_x = int(w * random.uniform(0.45, 0.55))
+    tap_y = int(h * random.uniform(0.42, 0.48))
+    device.tap(tap_x, tap_y)
+    
+    # Chờ và xác nhận xem đã vào trang danh mục con chưa
+    entered_subcat = False
+    start_time = time.monotonic()
+    while time.monotonic() - start_time < 6.0:
+        sleep(1.0)
+        if device.is_on_subcategory_page():
+            entered_subcat = True
+            break
+            
+    if not entered_subcat:
+        print(f"[{device.device_id}] URL chưa đổi, thử bấm lại vào danh mục con...")
+        device.tap(tap_x, tap_y)
+        retry_start = time.monotonic()
+        while time.monotonic() - retry_start < 5.0:
+            sleep(1.0)
+            if device.is_on_subcategory_page():
+                entered_subcat = True
+                break
+                
+    if entered_subcat:
+        print(f"[{device.device_id}] ĐÃ XÁC NHẬN: Vào danh mục con thành công!")
+    else:
+        print(f"[{device.device_id}] Cảnh báo: Chưa đổi sang danh mục con, tiếp tục luồng an toàn.")
+        
+    ensure_browser_foreground(device)
+    handle_captcha_if_needed(device)
+    
+    # 5. Trên trang danh mục con: cuộn 2 lần nhẹ nhàng để tới khu vực danh sách sản phẩm thật sự (Ảnh 5)
+    print(f"[{device.device_id}] Cuộn 2 lần trong danh mục con để xem danh sách sản phẩm...")
+    for _ in range(2):
+        sx, sy, ex, ey, dur = get_natural_swipe_coords(w, h, direction="up")
+        device.swipe(sx, sy, ex, ey, dur)
+        sleep(random.uniform(2.0, 2.8))
+    
+    # 6. Bấm xem Sản phẩm 1 (cột trái, có hình ảnh và giá tiền) có xác thực PDP
+    print(f"[{device.device_id}] Bấm chọn Sản phẩm 1 trong danh sách...")
+    prod1_x = int(w * random.uniform(0.20, 0.35))
+    prod1_y = int(h * random.uniform(0.60, 0.70))
+    open_product_and_view(device, prod1_x, prod1_y, watch_state)
+    handle_captcha_if_needed(device)
+    
+    # 7. Cuộn nhẹ và bấm xem Sản phẩm 2 (cột phải) có xác thực PDP
+    print(f"[{device.device_id}] Cuộn nhẹ và bấm chọn Sản phẩm 2 trong danh sách...")
+    sx, sy, ex, ey, dur = get_natural_swipe_coords(w, h, direction="up")
+    device.swipe(sx, sy, ex, ey, dur)
+    sleep(random.uniform(2.0, 3.0))
+    
+    prod2_x = int(w * random.uniform(0.65, 0.80))
+    prod2_y = int(h * random.uniform(0.60, 0.70))
+    open_product_and_view(device, prod2_x, prod2_y, watch_state)
+    handle_captcha_if_needed(device)
+    
+    # 8. Bấm Back để quay từ trang danh mục con về lại trang danh mục Fashion chính
+    print(f"[{device.device_id}] Bấm Back để quay lại trang danh mục '{cat}' chính...")
+    sleep(random.uniform(1.5, 2.5))
+    device.press_back()
+    sleep(random.uniform(3.0, 4.5))
+    ensure_browser_foreground(device)
+    handle_captcha_if_needed(device)
+    
+    # 9. Cuộn ngược lại 3 lần lên đầu trang danh mục Fashion (như Ảnh 2)
+    print(f"[{device.device_id}] Cuộn ngược lại lên đầu trang danh mục '{cat}' (như Ảnh 2)...")
+    for _ in range(3):
+        sx, sy, ex, ey, dur = get_natural_swipe_coords(w, h, direction="down")
+        device.swipe(sx, sy, ex, ey, dur)
+        sleep(random.uniform(1.2, 1.8))
+    sleep(random.uniform(2.0, 3.0))
+    
+    # 10. Bấm vào biểu tượng tìm kiếm kính lúp ở đầu trang (Ảnh 2: X ~ 58%, Y ~ 16%)
+    print(f"[{device.device_id}] Chạm vào nút tìm kiếm ở đầu trang danh mục...")
+    search_icon_x = int(w * random.uniform(0.55, 0.62))
+    search_icon_y = int(h * random.uniform(0.15, 0.18))
+    device.tap(search_icon_x, search_icon_y)
+    sleep(random.uniform(1.5, 2.5))
+
+
+def search_and_browse_flow(device, keyword=None, watch_state=None):
+    """
+    Kịch bản tìm kiếm từ khóa trên Web và duyệt các sản phẩm tìm được.
+    """
+    keyword = keyword or random.choice(SEARCH_KEYWORDS)
+    print(f"[{device.device_id}] Bắt đầu tìm kiếm từ khóa: '{keyword}'")
+    
+    device.search_keyword(keyword)
+    random_delay(DELAYS["after_search"])
+    handle_captcha_if_needed(device)
+    browse_search_results(device, watch_state)
+
+
+def browse_search_results(device, watch_state=None):
+    """Duyệt danh sách sản phẩm kết quả tìm kiếm với tọa độ UI chính xác 100%."""
+    w, h = _get_dim(device)
+    
+    num_products_to_view = random.randint(
+        SESSION_LIMITS["min_products_per_session"],
+        SESSION_LIMITS["max_products_per_session"]
+    )
+    
+    for idx in range(num_products_to_view):
+        print(f"[{device.device_id}] Đang duyệt danh sách (Sản phẩm {idx + 1}/{num_products_to_view})...")
+        handle_captcha_if_needed(device)
+        
+        # 1. Quét tìm các sản phẩm đang hiển thị thực tế trên màn hình
+        items = find_clickable_product_items(device)
+        
+        if items:
+            # Chọn sản phẩm hiển thị đẹp nhất trên màn hình
+            target = items[0]
+            tap_x, tap_y = target[0], target[1]
+            print(f"[{device.device_id}] Định vị chuẩn xác sản phẩm: '{target[2][:35]}...' tại ({tap_x}, {tap_y})")
+        else:
+            # Fallback nếu UI accessibility không quét được text
+            tap_x = int(w * random.uniform(0.55, 0.70))
+            tap_y = int(h * random.uniform(0.40, 0.48))
+            
+        # 2. Bấm mở và XÁC THỰC đã vào trang chi tiết trước khi đọc
+        open_product_and_view(device, tap_x, tap_y, watch_state)
+        sleep(random.uniform(2.5, 3.5))
+        
+        # 3. Cuộn trang xuống một đoạn an toàn để hiển thị các sản phẩm tiếp theo
+        sx, sy, ex, ey, dur = get_natural_swipe_coords(w, h, direction="up")
+        device.swipe(sx, sy, ex, ey, dur)
+        sleep(random.uniform(2.0, 3.0))
+        
+    print(f"[{device.device_id}] Đã duyệt xong một nhóm sản phẩm.")
+
+
+def homepage_feed_flow(device, watch_state=None):
+    """Kịch bản lướt dạo khám phá Category Tag trên trang chủ."""
+    explore_category_flow(device, category_name="Fashion", watch_state=watch_state)
+
+
+def warmup_home(device, seconds=3):
+    """Mở trang chủ eBay và dừng nhẹ."""
+    w, h = _get_dim(device)
+    device.open_home_feed()
+    if seconds <= 5:
+        print(f"[{device.device_id}] Đã mở trang chủ eBay, sẵn sàng chọn danh mục...", flush=True)
+        sleep(seconds)
+        return
+    end = time.monotonic() + seconds
+    swipes = 0
+    while time.monotonic() < end:
+        device.swipe(*get_natural_swipe_coords(w, h, direction="up"))
+        swipes += 1
+        sleep(min(random.uniform(5, 10), max(0, end - time.monotonic())))
+    for _ in range(swipes + 2):
+        sx, sy, ex, ey, dur = get_natural_swipe_coords(w, h, direction="down")
+        device.swipe(sx, sy, ex, ey, dur)
+        sleep(0.3)
+
+
+def run_device_session(device, keyword=None, duration_seconds=None, add_watchlist=False):
+    """Quản lý toàn bộ một phiên làm việc của thiết bị trên eBay Web."""
+    token = deadline.set(time.monotonic() + duration_seconds if duration_seconds else None)
+    succeeded = False
+    keywords = [keyword] if isinstance(keyword, str) else list(keyword or [random.choice(SEARCH_KEYWORDS)])
+    unique = []
+    seen = set()
+    for value in keywords:
+        value = value.strip()
+        if value and value.casefold() not in seen:
+            unique.append(value)
+            seen.add(value.casefold())
+    watch_state = {"remaining": 1 if add_watchlist else 0}
+    try:
+        browser_info = getattr(device, "detected_browser", None) or "Default"
+        print(f"[{device.device_id}] Bắt đầu phiên eBay Web; Trình duyệt: {browser_info}; Từ khóa: {unique}")
+        
+        # 1. Mở trang chủ eBay (chỉ dừng 3s chờ tải trang)
+        warmup_home(device, seconds=3)
+        
+        # 2. Bấm chọn Category Tag trên trang chủ (Fashion) và lướt 'Shop top categories'
+        explore_category_flow(device, category_name="Fashion", watch_state=watch_state)
+        
+        # 3. Tìm kiếm theo danh sách từ khóa được cung cấp
+        first, rest = unique[0], unique[1:]
+        random.shuffle(rest)
+        for value in [first] + rest:
+            search_and_browse_flow(device, value, watch_state)
+        
+        # 4. Tiếp tục duyệt kết quả nếu còn thời gian phiên
+        while duration_seconds is not None:
+            browse_search_results(device, watch_state)
+        succeeded = True
+    except SessionExpired:
+        print(f"[{device.device_id}] Đã hết thời gian phiên.")
+        succeeded = True
+    except Exception as exc:
+        print(f"[{device.device_id}] Phiên thất bại: {exc}")
+    finally:
+        deadline.reset(token)
+    return succeeded

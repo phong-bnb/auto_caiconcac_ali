@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+*.tmp
+# Trạng thái chạy cục bộ
+scheduler.lock
+schedule_state.json
+# Ảnh chụp thử / chẩn đoán
+scratch_*.png
+phone_diagnostic.png
