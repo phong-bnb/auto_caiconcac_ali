@@ -220,6 +220,25 @@ class SessionTests(unittest.TestCase):
             self.assertTrue(leave_product_page(device))
         self.assertEqual(device.press_back.call_count, 2)
 
+    def test_category_tiles_and_watch_cards(self):
+        import xml.etree.ElementTree as ET
+        from core.scenarios import find_category_tiles, find_clickable_product_items
+        root = ET.fromstring(
+            '<hierarchy>'
+            '<node class="android.view.View" clickable="true" text="Shop top categories" bounds="[0,399][1440,1755]">'
+            '<node class="android.view.View" clickable="true" content-desc="Shop top categories" bounds="[56,399][1384,498]"/>'
+            '<node class="android.view.View" clickable="true" content-desc="Mens" bounds="[508,583][932,1105]"/>'
+            '</node>'
+            '<node class="android.widget.ToggleButton" clickable="true" text="Watch Tiffany &amp;amp; Co. HardWear Pendant 18K" bounds="[1242,797][1355,910]"/>'
+            '<node class="android.view.View" clickable="true" content-desc="Tiffany &amp; Co. HardWear Pendant" bounds="[734,1622][1384,1834]"/>'
+            '<node class="android.view.View" clickable="true" content-desc="Up to 30% off luxury pieces" bounds="[762,2074][1355,2201]"/>'
+            '</hierarchy>')
+        device = Mock(device_id="test", width=1440, height=2960)
+        device.ui_nodes.return_value = list(root.iter("node"))
+        self.assertEqual(find_category_tiles(device), [(720, 844, "Mens")])
+        self.assertEqual(find_clickable_product_items(device),
+                         [(1059, 1728, "Tiffany & Co. HardWear Pendant")])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,6 +9,7 @@ Mô phỏng chu trình tương tác thực tế của người dùng:
 6. Tự động phát hiện Captcha và tạm dừng để người dùng xử lý trên điện thoại
 """
 
+import html
 import random
 import re
 import time
@@ -149,7 +150,16 @@ def find_clickable_product_items(device):
         targets = [n for n in card.iter("node")
                    if (n.get("class") or "").endswith("Image") and len((n.get("text") or "").strip()) >= 12]
         if targets:
-            add(targets[0], title or targets[0].get("text").strip())
+            add(targets[0], targets[0].get("text").strip() or title)
+
+    if not candidates:
+        # Thẻ sản phẩm trên trang danh mục: có nút "Watch <tên>" và link tên sản phẩm
+        titles = [html.unescape((n.get("text") or "")[6:]).strip() for n in nodes
+                  if (n.get("text") or "").startswith("Watch ") and (n.get("class") or "").endswith("ToggleButton")]
+        for n in nodes:
+            desc = html.unescape(n.get("content-desc") or "").strip()
+            if n.get("clickable") == "true" and len(desc) >= 12 and any(t.startswith(desc[:20]) for t in titles):
+                add(n, desc)
 
     if not candidates:
         ignored = ("sponsored", "ebay live", "shop ", "sign in", "logo", "banner")
@@ -161,6 +171,25 @@ def find_clickable_product_items(device):
 
     candidates.sort(key=lambda item: item[1])
     return candidates
+
+
+def find_category_tiles(device):
+    """Các ô danh mục trong khối 'Shop top categories' đang hiển thị: [(x, y, tên)]."""
+    w, h = _get_dim(device)
+    top, bottom = int(h * 0.15), int(h * 0.85)
+    tiles = []
+    for container in device.ui_nodes():
+        if (container.get("text") or "").strip().lower() != "shop top categories":
+            continue
+        for n in container.iter("node"):
+            name = (n.get("content-desc") or "").strip()
+            b = _bounds(n)
+            if not name or name.lower() == "shop top categories" or n.get("clickable") != "true" or not b:
+                continue
+            cx, cy = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
+            if top <= cy <= bottom and all(t[2] != name for t in tiles):
+                tiles.append((cx, cy, name))
+    return tiles
 
 
 def open_visible_product(device, watch_state=None, viewed=None, prefer_random=False):
@@ -254,68 +283,52 @@ def explore_category_flow(device, category_name="Fashion", watch_state=None):
     ensure_browser_foreground(device)
     handle_captcha_if_needed(device)
     
-    # 3. Cuộn đúng 3 lần an toàn để tới ngay phần 'Shop top categories' (Ảnh 3)
-    print(f"[{device.device_id}] Cuộn 3 lần tới phần 'Shop top categories' trong danh mục '{cat}'...")
-    for _ in range(3):
+    # 3. Cuộn tới khối 'Shop top categories' và bấm một ô danh mục con dựa trên cây giao diện
+    tiles = []
+    for attempt in range(5):
+        tiles = find_category_tiles(device)
+        if tiles:
+            break
         sx, sy, ex, ey, dur = get_natural_swipe_coords(w, h, direction="up")
         device.swipe(sx, sy, ex, ey, dur)
         sleep(random.uniform(2.0, 2.8))
-    
-    # 4. Bấm mở một danh mục con trong 'Shop top categories' có XÁC THỰC đổi trang
-    print(f"[{device.device_id}] Bấm chọn danh mục con trong 'Shop top categories'...")
-    tap_x = int(w * random.uniform(0.45, 0.55))
-    tap_y = int(h * random.uniform(0.42, 0.48))
-    device.tap(tap_x, tap_y)
-    
-    # Chờ và xác nhận xem đã vào trang danh mục con chưa
+
     entered_subcat = False
-    start_time = time.monotonic()
-    while time.monotonic() - start_time < 6.0:
-        sleep(1.0)
-        if device.is_on_subcategory_page():
-            entered_subcat = True
-            break
-            
-    if not entered_subcat:
-        print(f"[{device.device_id}] URL chưa đổi, thử bấm lại vào danh mục con...")
-        device.tap(tap_x, tap_y)
-        retry_start = time.monotonic()
-        while time.monotonic() - retry_start < 5.0:
+    if tiles:
+        tile = random.choice(tiles)
+        print(f"[{device.device_id}] Bấm danh mục con '{tile[2]}' trong 'Shop top categories'...")
+        device.tap(tile[0], tile[1])
+        start_time = time.monotonic()
+        while time.monotonic() - start_time < 8.0:
             sleep(1.0)
             if device.is_on_subcategory_page():
                 entered_subcat = True
                 break
-                
+    else:
+        print(f"[{device.device_id}] Không thấy 'Shop top categories', ở lại trang '{cat}'.")
+
     if entered_subcat:
         print(f"[{device.device_id}] ĐÃ XÁC NHẬN: Vào danh mục con thành công!")
-    else:
-        print(f"[{device.device_id}] Cảnh báo: Chưa đổi sang danh mục con, tiếp tục luồng an toàn.")
-        
     ensure_browser_foreground(device)
     handle_captcha_if_needed(device)
-    
-    # 5. Trên trang danh mục con: cuộn 2 lần nhẹ nhàng để tới khu vực danh sách sản phẩm thật sự (Ảnh 5)
-    print(f"[{device.device_id}] Cuộn 2 lần trong danh mục con để xem danh sách sản phẩm...")
-    for _ in range(2):
+
+    # 4. Cuộn tới khi thấy sản phẩm (trang danh mục thường có banner/ô danh mục phía trên)
+    print(f"[{device.device_id}] Cuộn tìm sản phẩm trong danh mục...")
+    viewed = set()
+    opened = 0
+    for attempt in range(10):
+        if opened >= 2:
+            break
+        if find_clickable_product_items(device):
+            if open_visible_product(device, watch_state, viewed, prefer_random=True):
+                opened += 1
+                handle_captcha_if_needed(device)
         sx, sy, ex, ey, dur = get_natural_swipe_coords(w, h, direction="up")
         device.swipe(sx, sy, ex, ey, dur)
         sleep(random.uniform(2.0, 2.8))
-    
-    # 6. Bấm xem Sản phẩm 1 (cột trái, có hình ảnh và giá tiền) có xác thực PDP
-    print(f"[{device.device_id}] Bấm chọn Sản phẩm 1 trong danh sách...")
-    viewed = set()
-    open_visible_product(device, watch_state, viewed, prefer_random=True)
-    handle_captcha_if_needed(device)
-    
-    # 7. Cuộn nhẹ và bấm xem Sản phẩm 2 (cột phải) có xác thực PDP
-    print(f"[{device.device_id}] Cuộn nhẹ và bấm chọn Sản phẩm 2 trong danh sách...")
-    sx, sy, ex, ey, dur = get_natural_swipe_coords(w, h, direction="up")
-    device.swipe(sx, sy, ex, ey, dur)
-    sleep(random.uniform(2.0, 3.0))
-    
-    open_visible_product(device, watch_state, viewed, prefer_random=True)
-    handle_captcha_if_needed(device)
-    
+    if not opened:
+        print(f"[{device.device_id}] Không tìm thấy sản phẩm trong danh mục, chuyển sang tìm kiếm.")
+
     # 8. Bấm Back để quay từ trang danh mục con về lại trang danh mục Fashion chính
     print(f"[{device.device_id}] Bấm Back để quay lại trang danh mục '{cat}' chính...")
     sleep(random.uniform(1.5, 2.5))

@@ -93,6 +93,13 @@ Chức năng thêm vào giỏ hàng chưa được triển khai.
 Phiên dưới 3 phút sẽ hết thời gian trong bước lướt Home, chưa tìm kiếm.
 Watchlist hỗ trợ các nhãn tiếng Anh nêu trên; chưa xác nhận trên mọi phiên bản eBay.
 
+* **Chọn trình duyệt trên điện thoại** (mặc định tự chọn theo thứ tự Opera, Chrome…):
+  ```bash
+  python main.py --browser firefox --minutes 4
+  ```
+  Hỗ trợ `firefox`, `chrome`, `opera`, `brave`, `samsung` hoặc tên package Android.
+  Nên bật **Stay awake** trong Tùy chọn nhà phát triển để màn hình không tắt khi đang chạy.
+
 * **Chạy lặp lại nhiều vòng (Ví dụ: mỗi máy thực hiện 3 phiên duyệt sản phẩm)**:
   ```bash
   python main.py --loops 3
