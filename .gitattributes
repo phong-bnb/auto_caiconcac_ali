@@ -1,0 +1,5 @@
+# Không đưa vào gói gửi người test
+create_desktop_shortcut.vbs export-ignore
+inspect_sc.vbs export-ignore
+.gitattributes export-ignore
+.gitignore export-ignore

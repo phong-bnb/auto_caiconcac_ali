@@ -7,3 +7,5 @@ schedule_state.json
 # Ảnh chụp thử / chẩn đoán
 scratch_*.png
 phone_diagnostic.png
+# Gói gửi người test
+dist/

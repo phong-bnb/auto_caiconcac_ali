@@ -1,3 +1,1 @@
-# Python dependencies for eBay Phone Automation
-# Thư viện tùy chọn để hỗ trợ tính toán quỹ đạo chuyển động mượt mà
-numpy>=1.20.0
+# Không cần thư viện ngoài: chỉ dùng thư viện chuẩn của Python (kèm tkinter).
