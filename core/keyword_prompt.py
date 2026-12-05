@@ -27,21 +27,22 @@ def parse_keywords(text):
 
 def ask_keyword(minutes, timeout_seconds=300):
     root = tk.Tk()
-    root.title("eBay — Nhập từ khóa tìm kiếm")
+    root.title("AliExpress — Nhập từ khóa View trước khi Reg Acc")
     root.geometry("610x390")
     root.resizable(False, False)
     root.attributes("-topmost", True)
     result = None
-    watchlist = tk.BooleanVar(value=True)
-    message = tk.StringVar(value="Tự động tìm kiếm & duyệt danh sách sản phẩm theo từng từ khóa.")
+    engage = tk.BooleanVar(value=True)
+    message = tk.StringVar(value="Duyệt AliExpress trên Firefox theo từ khóa, Thích/Add Cart rồi tự động Reg Acc.")
     frame = ttk.Frame(root, padding=20)
     frame.pack(fill="both", expand=True)
-    ttk.Label(frame, text=f"Phiên eBay {minutes:g} phút", font=("Segoe UI", 14)).pack(anchor="w")
-    ttk.Label(frame, text="Mỗi dòng một từ khóa; dòng đầu tìm trước, các dòng sau chọn ngẫu nhiên:").pack(anchor="w", pady=(10, 5))
+    ttk.Label(frame, text=f"Phiên View AliExpress {minutes:g} phút + Reg Acc", font=("Segoe UI", 14)).pack(anchor="w")
+    ttk.Label(frame, text="Mỗi dòng một từ khóa tiếng Anh; dòng đầu tìm trước, các dòng sau chọn ngẫu nhiên:").pack(anchor="w", pady=(10, 5))
     entry = tk.Text(frame, height=7, width=65)
+    entry.insert("1.0", "wireless earbuds bluetooth\nphone case silicone\n")
     entry.pack(fill="x")
     ttk.Label(frame, textvariable=message).pack(anchor="w", pady=8)
-    ttk.Checkbutton(frame, text="Thêm tối đa 1 sản phẩm vào Watchlist mỗi máy / phiên", variable=watchlist).pack(anchor="w", pady=8)
+    ttk.Checkbutton(frame, text="Thực hiện Thích (Wishlist) / Thêm vào giỏ hàng khi xem sản phẩm", variable=engage).pack(anchor="w", pady=8)
 
     def submit(event=None):
         nonlocal result
@@ -50,7 +51,7 @@ def ask_keyword(minutes, timeout_seconds=300):
         except ValueError as exc:
             message.set(str(exc))
             return
-        result = {"keywords": keywords, "watchlist": watchlist.get()}
+        result = {"keywords": keywords, "watchlist": engage.get()}
         root.destroy()
 
     buttons = ttk.Frame(frame)

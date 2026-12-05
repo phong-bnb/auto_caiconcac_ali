@@ -4,8 +4,23 @@ __pycache__/
 # Trạng thái chạy cục bộ
 scheduler.lock
 schedule_state.json
+gui_config.json
+config.json
+ebay_automation.db
+logs/
+screenshots/
+# Kho tài khoản & kết quả thực tế (chứa thông tin nhạy cảm)
+data/mails.txt
+data/phones.txt
+data/devices.txt
+results/
 # Ảnh chụp thử / chẩn đoán
 scratch_*.png
 phone_diagnostic.png
-# Gói gửi người test
+# Thư mục build & gói phát hành
+build/
 dist/
+*.spec
+Resources/adb.exe
+Resources/AdbWinApi.dll
+Resources/AdbWinUsbApi.dll

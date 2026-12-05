@@ -1,0 +1,4 @@
+# Tùy chọn cấu hình riêng từng thiết bị ADB (nếu dùng proxy/changer từng máy):
+# serial|changer_tool|socks|change_ip_link
+# Ví dụ:
+# 2310fa70ec0c7ece|OneChanger|154.198.34.154:9093:user:pass|https://proxypanel.io/r/xxx

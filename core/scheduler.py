@@ -5,6 +5,8 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from config import BASE_DIR
+
 
 def make_schedule(day, settings, rng=random):
     start = datetime.combine(day, datetime.min.time()) + timedelta(hours=settings["start_hour"])
@@ -27,7 +29,7 @@ def save_state(path, state):
 
 
 def run_scheduler(settings, callback, path=None):
-    path = Path(path or Path(__file__).resolve().parents[1] / "schedule_state.json")
+    path = Path(path or (BASE_DIR / "schedule_state.json"))
     state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     announced_day = None
     while True:

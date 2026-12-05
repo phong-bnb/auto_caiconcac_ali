@@ -1,15 +1,28 @@
 """
 Module phát hiện và xử lý Captcha / Security Checkpoints.
 Tự động tạm dừng hoạt động và hiển thị popup trên PC để người dùng giải tay trên điện thoại.
+Hỗ trợ cả chế độ CLI (tự mở cửa sổ Tk) lẫn chế độ Desktop GUI (điều phối về luồng chính an toàn).
 """
 
+import threading
 import time
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
+from typing import Callable, Optional
 from config import CAPTCHA_KEYWORDS
 
+_GUI_HANDLER_LOCK = threading.Lock()
+_GUI_CAPTCHA_HANDLER: Optional[Callable[[str], str]] = None
 
-def is_captcha_present(device):
+
+def set_gui_captcha_handler(handler: Optional[Callable[[str], str]]) -> None:
+    """Đăng ký callback hiển thị cảnh báo Captcha từ luồng chính của Desktop GUI."""
+    global _GUI_CAPTCHA_HANDLER
+    with _GUI_HANDLER_LOCK:
+        _GUI_CAPTCHA_HANDLER = handler
+
+
+def is_captcha_present(device) -> bool:
     """
     Kiểm tra xem trên màn hình thiết bị có xuất hiện Captcha hay xác thực bảo mật không.
     """
@@ -17,11 +30,17 @@ def is_captcha_present(device):
         nodes = device.ui_nodes()
         if not isinstance(nodes, list):
             return False
-            
+
         for node in nodes:
             if not hasattr(node, "get"):
                 continue
-            text = (str(node.get("text", "")) + " " + str(node.get("content-desc", "")) + " " + str(node.get("resource-id", ""))).lower()
+            text = (
+                str(node.get("text", ""))
+                + " "
+                + str(node.get("content-desc", ""))
+                + " "
+                + str(node.get("resource-id", ""))
+            ).lower()
             if any(keyword in text for keyword in CAPTCHA_KEYWORDS):
                 return True
     except Exception:
@@ -29,50 +48,55 @@ def is_captcha_present(device):
     return False
 
 
-def show_captcha_dialog(device_id):
+def show_captcha_dialog(device_id: str) -> str:
     """
     Hiển thị popup cảnh báo trên PC và tạm dừng worker cho đến khi người dùng giải xong.
     """
+    with _GUI_HANDLER_LOCK:
+        gui_handler = _GUI_CAPTCHA_HANDLER
+    if gui_handler is not None:
+        return gui_handler(device_id)
+
     root = tk.Tk()
     root.title(f"⚠️ CẢNH BÁO CAPTCHA: Thiết bị [{device_id}]")
     root.geometry("520x240")
     root.resizable(False, False)
     root.attributes("-topmost", True)
-    
+
     result = {"action": "continue"}
-    
+
     frame = ttk.Frame(root, padding=20)
     frame.pack(fill="both", expand=True)
-    
+
     title_label = ttk.Label(
         frame,
         text=f"⚠️ PHÁT HIỆN CAPTCHA TRÊN MÁY [{device_id}]",
         font=("Segoe UI", 12, "bold"),
-        foreground="#d9534f"
+        foreground="#d9534f",
     )
     title_label.pack(anchor="w", pady=(0, 10))
-    
+
     desc_label = ttk.Label(
         frame,
         text="Tool đã TẠM DỪNG mọi thao tác vuốt/chạm để bảo vệ tài khoản.\n\n"
-             "👉 Vui lòng nhìn màn hình điện thoại và hoàn thành xác nhận Captcha.\n"
-             "👉 Sau khi giải xong, bấm nút bên dưới để tool tiếp tục chạy.",
+        "👉 Vui lòng nhìn màn hình điện thoại và hoàn thành xác nhận Captcha.\n"
+        "👉 Sau khi giải xong, bấm nút bên dưới để tool tiếp tục chạy.",
         wraplength=480,
-        font=("Segoe UI", 10)
+        font=("Segoe UI", 10),
     )
     desc_label.pack(anchor="w", pady=(0, 15))
-    
+
     def on_resume():
         result["action"] = "continue"
         root.destroy()
-        
+
     def on_skip():
         result["action"] = "skip"
         root.destroy()
-        
+
     btn_frame = ttk.Frame(frame)
     btn_frame.pack(fill="x", pady=5)
-    
+
     resume_btn = tk.Button(
         btn_frame,
         text="✅ ĐÃ GIẢI XONG — TIẾP TỤC",
@@ -83,26 +107,26 @@ def show_captcha_dialog(device_id):
         pady=6,
         relief="flat",
         cursor="hand2",
-        command=on_resume
+        command=on_resume,
     )
     resume_btn.pack(side="left")
-    
+
     skip_btn = tk.Button(
         btn_frame,
         text="Bỏ qua thiết bị này",
         font=("Segoe UI", 9),
         padx=8,
         pady=6,
-        command=on_skip
+        command=on_skip,
     )
     skip_btn.pack(side="right")
-    
+
     root.bell()
     root.mainloop()
     return result["action"]
 
 
-def handle_captcha_if_needed(device):
+def handle_captcha_if_needed(device) -> bool:
     """
     Kiểm tra và xử lý dừng chờ nếu gặp Captcha.
     Trả về True nếu bình thường/đã giải, False nếu người dùng chọn bỏ qua.

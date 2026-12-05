@@ -1,30 +1,27 @@
-# Hướng dẫn chạy thử
+# Hướng dẫn chạy thử AliExpress (Firefox + View 2p + Reg Acc)
 
 ## 1. Cài đặt (một lần)
-1. **Python 3.8+**: https://www.python.org/downloads/ — khi cài nhớ tick **"Add python.exe to PATH"**.
-   Không cần cài thêm thư viện nào.
-2. **ADB (Platform-Tools)**: tải "SDK Platform-Tools for Windows" của Google,
-   giải nén vào thư mục `Downloads` (để có `Downloads\platform-tools-latest-windows\platform-tools\adb.exe`),
-   hoặc đặt biến môi trường `ADB_PATH` trỏ tới `adb.exe`.
-3. **Điện thoại Android**:
-   - Bật Tùy chọn nhà phát triển (chạm 7 lần vào Số hiệu bản tạo) → bật **Gỡ lỗi USB**.
-   - Bật **Không khóa màn hình / Stay awake** để màn hình không tắt khi đang sạc.
-   - Cài **Firefox**.
-   - Cắm USB, mở khóa máy, bấm **Luôn cho phép từ máy tính này** khi được hỏi.
+1. **Python 3.10+**: https://www.python.org/downloads/ (tick **"Add python.exe to PATH"**).
+2. Cài thư viện trong thư mục dự án:
+   ```bat
+   pip install -r requirements.txt
+   ```
+3. **ADB (Platform-Tools)**: giải nén vào `Downloads\platform-tools-latest-windows\platform-tools\adb.exe` hoặc đặt biến môi trường `ADB_PATH`.
+4. **Trên điện thoại Android**:
+   - Bật **Gỡ lỗi USB (USB Debugging)** và **Stay awake** (Không tắt màn hình khi sạc).
+   - Cài **Firefox** (`org.mozilla.firefox`).
+   - Nếu dùng đổi IP/info máy tự động: mở **OneChanger** hoặc **MiChanger** lắng nghe ở `http://localhost:9999`.
 
-## 2. Chạy
-1. Giải nén gói vào thư mục bất kỳ.
-2. Bấm đúp `run.bat` (hoặc chạy `create_shortcut.vbs` để tạo shortcut ngoài Desktop).
-3. Chọn **4** để kiểm tra điện thoại hiện trạng thái `device` (không phải `unauthorized`).
-4. Chọn **3** để chạy thử phiên 4 phút: popup hiện trên PC → nhập từ khóa tiếng Anh,
-   mỗi dòng một từ → bấm **Bắt đầu**.
+## 2. Nạp kho Mail & Phone
+1. Mở hoặc tạo `data\mails.txt`, dán mỗi dòng 1 mail dạng:
+   `email@hotmail.com|password|refresh_token|client_id`
+2. Mở hoặc tạo `data\phones.txt`, dán mỗi dòng 1 số dự phòng dạng:
+   `6674361332|https://sms222.us?token=...`
+3. *(Tùy chọn)* Nếu có proxy riêng cho từng máy, tạo `data\devices.txt`:
+   `serial|OneChanger|host:port:user:pass|change_ip_link`
 
-Muốn đổi trình duyệt hoặc danh mục: mở `run.bat` bằng Notepad, sửa dòng
-`set "BROWSER=firefox"` hoặc `set "CATEGORY=Fashion"` (`Fashion`, `Home & Garden`, `Electronics`).
-
-## 3. Gửi lại khi báo lỗi
-- Ảnh chụp cửa sổ đen (log) lúc lỗi.
-- Hãng / mẫu điện thoại và trình duyệt đang dùng.
-- Ảnh chụp màn hình điện thoại tại thời điểm tool bấm sai (nếu có).
-
-Đã kiểm tra trên: Samsung SM-S731B + Firefox, màn hình 1440x2960.
+## 3. Chạy
+1. Bấm đúp `run.bat`.
+2. Chọn **5** để kiểm tra máy Android (`device`) và số lượng Mail/Phone đã nạp.
+3. Chọn **1** (hiện popup chọn từ khóa) hoặc **2** (tự động chạy liên tục đến khi hết `mails.txt`).
+4. Xem kết quả tài khoản tạo được trong `results\accounts.csv` và `results\accounts.db`.
