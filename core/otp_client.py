@@ -165,12 +165,13 @@ def poll_mail_code(
     mail_str: str,
     *,
     is_6digit: bool = False,
+    previous_code: str = "",
     attempts: Optional[int] = None,
     interval: Optional[float] = None,
     stop_check: Optional[Callable[[], bool]] = None,
     log_fn: Optional[Callable[[str], None]] = None,
 ) -> Optional[str]:
-    """Lặp polling lấy mã OTP từ email qua API DongvanFB."""
+    """Lặp polling lấy mã OTP từ email qua API DongvanFB (bỏ qua nếu trùng `previous_code`)."""
     log = log_fn or (lambda _msg: None)
     max_tries = max(1, int(attempts if attempts is not None else OTP_CONFIG["otp_retry_attempts"]))
     wait_sec = max(0.5, float(interval if interval is not None else OTP_CONFIG["otp_retry_interval"]))
@@ -182,8 +183,11 @@ def poll_mail_code(
         log(f"[OTP-Mail] Đang lấy code mail lần {idx}/{max_tries} ({_mask_mail(mail_str)})...")
         code = get_code_from_dongvan_email(mail_str, is_6digit=is_6digit, log_fn=log)
         if code:
-            log(f"[OTP-Mail] Lấy được code={code}")
-            return code
+            if previous_code and code == previous_code:
+                log(f"[OTP-Mail] Code {code} trùng code cũ, tiếp tục chờ mail mới...")
+            else:
+                log(f"[OTP-Mail] Lấy được code={code}")
+                return code
         if idx < max_tries:
             end_w = time.monotonic() + wait_sec
             while time.monotonic() < end_w:

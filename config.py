@@ -136,7 +136,7 @@ SESSION_LIMITS = {
 RESET_CONFIG = {
     "enabled": True,
     "changer_tool": "OneChanger",
-    "changer_base_url": "http://localhost:9999",
+    "changer_base_url": "http://localhost:60000",
     "clear_firefox_data": True,
     "enable_wifi": True,
 }
@@ -144,7 +144,7 @@ RESET_CONFIG = {
 OTP_CONFIG = {
     "dongvan_url": "https://tools.dongvanfb.net/api/get_messages_oauth2",
     "aliexpress_sender": "account@notice.aliexpress.com",
-    "max_mail_age_seconds": 180,
+    "max_mail_age_seconds": 360,
     "otp_retry_attempts": 6,
     "otp_retry_interval": 10.0,
 }
@@ -154,4 +154,10 @@ REG_CONFIG = {
     "default_password": "",
     "page_load_timeout": 60,
     "action_timeout": 45,
+}
+
+APP_VERSION = "2.1.1"
+UPDATE_CONFIG = {
+    "app_version": APP_VERSION,
+    "manifest_url": "https://raw.githubusercontent.com/phong-bnb/auto_caiconcac_ali/main/version.json",
 }

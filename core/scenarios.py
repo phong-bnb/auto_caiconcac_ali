@@ -319,10 +319,16 @@ def run_device_session(
     add_watchlist=True,
     category=None,
     *,
+    links=None,
+    shuffle_links=True,
+    image_swipes=3,
+    scroll_steps=3,
+    dwell_seconds=12,
     mail_pool=None,
     phone_pool=None,
     result_store=None,
     reset_spec=None,
+    changer_base_url=None,
     do_reset=True,
     do_reg=True,
     password="",
@@ -332,7 +338,8 @@ def run_device_session(
     """
     Chu trình đầy đủ trên 1 máy Android dùng Firefox:
       1. Reset thiết bị (OneChanger/MiChanger + Wi-Fi + clear Firefox) nếu bật.
-      2. View AliExpress trong `duration_seconds` (mặc định 2 phút = 120s), bấm Thích hoặc Thêm vào giỏ hàng.
+      2. View AliExpress trong `duration_seconds` (ưu tiên mở danh sách `links` sản phẩm nếu có,
+         hoặc tìm theo từ khóa/danh mục), bấm Thích hoặc Thêm vào giỏ hàng.
       3. Reg Acc AliExpress bằng kho Mail (dongvanfb.net) & Phone dự phòng (sms222.us).
     """
     view_secs = duration_seconds if duration_seconds is not None else int(VIEW_BEFORE_REG_MINUTES * 60)
@@ -342,16 +349,35 @@ def run_device_session(
     # 1. Reset trước phiên
     if do_reset:
         specs = reset_spec if reset_spec is not None else load_device_reset_configs().get(device.device_id)
-        reset_device(device, reset_spec=specs, log_fn=log_fn)
+        reset_device(device, reset_spec=specs, changer_base_url=changer_base_url, log_fn=log_fn)
 
-    # 2. View sản phẩm 2 phút + Thích / Thêm giỏ hàng
+    # 2. View sản phẩm (ưu tiên Link SP nếu có) + Thích / Thêm giỏ hàng
+    clean_links = [str(u).strip() for u in (links or []) if str(u).strip()]
     try:
-        run_aliexpress_view_phase(
-            device,
-            keywords=keyword,
-            duration_seconds=view_secs,
-            category=category,
-        )
+        if clean_links:
+            _emit_log(device, f"Bắt đầu lướt View {len(clean_links)} Link SP trước khi Reg...", log_fn)
+            rate = 25 if add_watchlist else 0
+            run_view_links_session(
+                device,
+                clean_links,
+                duration_seconds=view_secs,
+                reset_browser=False,
+                shuffle_links=shuffle_links,
+                image_swipes=image_swipes,
+                scroll_steps=scroll_steps,
+                dwell_seconds=dwell_seconds,
+                add_cart_rate=rate,
+                add_watchlist_rate=rate,
+                loop_forever=False,
+                log_fn=log_fn,
+            )
+        else:
+            run_aliexpress_view_phase(
+                device,
+                keywords=keyword,
+                duration_seconds=view_secs,
+                category=category,
+            )
     except SessionStopped:
         _emit_log(device, "Đã dừng phiên theo yêu cầu.", log_fn)
         return False

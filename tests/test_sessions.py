@@ -388,17 +388,16 @@ class SessionAndAliExpressTests(unittest.TestCase):
             store = AccountResultStore(Path(d) / "accounts.csv", Path(d) / "accounts.db")
 
             device = Mock(device_id="dev1")
+            device.get_u2.return_value.dump_hierarchy.side_effect = [
+                '<hierarchy><node text="Trouble signing in?"/></hierarchy>',
+                '<hierarchy><node text="Modify email address"/></hierarchy>',
+                '<hierarchy><node text="Modify email address"/></hierarchy>',  # _screen_moved_away before poll
+                '<hierarchy><node text="Modify email address"/></hierarchy>',  # _screen_moved_away after poll
+                '<hierarchy><node text="Update password"/></hierarchy>',
+            ]
             device.is_any_element_visible.side_effect = [
-                (True, "Trouble signing in?", ""),     # entered form
-                (False, "", ""),                       # disabled check
-                (True, "Trouble signing in?", ""),     # login input
-                (False, "", ""),                       # modify check after continue
-                (False, "", ""),                       # disabled check 2
-                (False, "", "Modify email address"),   # break to mail OTP
                 (True, "Modify email address", ""),    # _input_mail_code_step visible
                 (False, "", ""),                       # wrong code check
-                (False, "", "alice"),                  # post-OTP verified user
-                (True, "Update password", ""),         # update password page check
                 (True, "Update password", ""),         # _set_account_password check
                 (True, "Never save", ""),              # Firefox save prompt
                 (True, "Password changed", ""),        # success confirmation
@@ -420,6 +419,185 @@ class SessionAndAliExpressTests(unittest.TestCase):
             with closing(sqlite3.connect(str(Path(d) / "accounts.db"))) as conn:
                 row = conn.execute("SELECT email, password, status, sdt FROM execution_records").fetchone()
             self.assertEqual(row, ("alice@hotmail.com", "MyStrong!Pass1", "success", ""))
+
+    def test_run_device_session_views_product_links_before_reg(self):
+        device = Mock(device_id="dev1", detected_browser=DEFAULT_BROWSER, width=1080, height=2400)
+        events = []
+        with patch("core.scenarios.reset_device", side_effect=lambda d, **kw: events.append("reset")), patch(
+            "core.scenarios.run_view_links_session",
+            side_effect=lambda d, links, **kw: (events.append(("view_links", list(links))), {"status": "success"})[1],
+        ), patch(
+            "core.scenarios.register_aliexpress_account",
+            side_effect=lambda *a, **kw: (events.append("reg"), True)[1],
+        ):
+            ok = run_device_session(
+                device,
+                links=["https://www.aliexpress.com/item/1005001.html"],
+                duration_seconds=120,
+                mail_pool=Mock(),
+                phone_pool=Mock(),
+                result_store=Mock(),
+            )
+        self.assertTrue(ok)
+        self.assertEqual(
+            events,
+            ["reset", ("view_links", ["https://www.aliexpress.com/item/1005001.html"]), "reg"],
+        )
+
+    def test_reg_handles_maintenance_home_relogin_then_sms_and_password(self):
+        from core.aliexpress_reg import register_aliexpress_account
+
+        with tempfile.TemporaryDirectory() as d:
+            mail_file = Path(d) / "mails.txt"
+            phone_file = Path(d) / "phones.txt"
+            mail_file.write_text("bob@hotmail.com|pw|rt|cid\n", encoding="utf-8")
+            phone_file.write_text("6674361332|https://sms222.us?token=t1\n", encoding="utf-8")
+            m_pool = create_mail_pool(mail_file)
+            p_pool = create_phone_pool(phone_file)
+            store = AccountResultStore(Path(d) / "accounts.csv", Path(d) / "accounts.db")
+
+            device = Mock(device_id="dev1")
+            device.get_u2.return_value.dump_hierarchy.side_effect = [
+                '<hierarchy><node text="Page under maintenance"/><node text="Keep shopping"/></hierarchy>',
+                '<hierarchy><node text="Trouble signing in?"/></hierarchy>',
+                '<hierarchy><node text="Email verification code"/></hierarchy>',
+                '<hierarchy><node text="Email verification code"/></hierarchy>',  # _screen_moved_away before poll
+                '<hierarchy><node text="Email verification code"/></hierarchy>',  # _screen_moved_away after poll
+                '<hierarchy><node text="Ship to"/></hierarchy>',
+                '<hierarchy><node text="Verify with an SMS code"/></hierarchy>',
+                '<hierarchy><node text="Update password"/></hierarchy>',
+            ]
+            device.is_any_element_visible.side_effect = [
+                (True, "Email verification code", ""),   # _input_mail_code_step visible
+                (False, "", ""),                         # wrong code check
+                (True, "Email added", ""),               # done check after Verify
+                (True, "Verify with an SMS code", ""),   # _input_phone_code_step visible
+                (False, "", ""),                         # Mobile Number check
+                (False, "", ""),                         # Get Code check
+                (False, "", ""),                         # split box check
+                (False, "", ""),                         # wrong SMS code check
+                (False, "", ""),                         # still_sms check
+                (True, "Update password", ""),           # ok_after check
+                (True, "Update password", ""),           # _set_account_password check
+                (True, "Never save", ""),                # Firefox save prompt
+                (True, "Password changed", ""),          # success!
+            ]
+            device.wait_and_input_text.return_value = True
+            device.input_otp_digits.return_value = True
+            device.wait_and_tap_selector.return_value = True
+
+            with patch("core.aliexpress_reg.handle_captcha_if_needed", return_value=True), patch(
+                "core.aliexpress_reg.poll_mail_code", return_value="1122"
+            ), patch("core.aliexpress_reg.poll_phone_code", return_value="654321"), patch(
+                "core.aliexpress_reg.time.sleep"
+            ):
+                ok = register_aliexpress_account(
+                    device, m_pool, p_pool, store, password="MyStrong!Pass2", log_fn=lambda _m: None
+                )
+
+            self.assertTrue(ok)
+            tapped_selectors = [call.args[0] for call in device.wait_and_tap_selector.call_args_list]
+            self.assertTrue(any("Keep shopping" in s for s in tapped_selectors))
+            with closing(sqlite3.connect(str(Path(d) / "accounts.db"))) as conn:
+                row = conn.execute("SELECT email, password, status, sdt FROM execution_records").fetchone()
+            self.assertEqual(row, ("bob@hotmail.com", "MyStrong!Pass2", "success", "6674361332"))
+
+    def test_input_phone_code_step_swaps_phone_after_three_failures(self):
+        from core.aliexpress_reg import RegSessionState, _input_phone_code_step
+
+        with tempfile.TemporaryDirectory() as d:
+            phones_path = Path(d) / "phones.txt"
+            phones_path.write_text(
+                "1111111111|https://sms222.us?token=t1\n2222222222|https://sms222.us?token=t2\n",
+                encoding="utf-8",
+            )
+            p_pool = create_phone_pool(phones_path)
+            phone1 = p_pool.acquire()
+            state = RegSessionState(phone_account=phone1, last_phone_code="000000")
+
+            device = Mock(device_id="dev1")
+            device.is_any_element_visible.side_effect = [
+                (True, "Verify with an SMS code", ""),   # initial visible
+                (False, "", ""),                         # swap0 attempt1 Mobile Number
+                (False, "", ""),                         # swap0 attempt1 Get Code
+                (False, "", ""),                         # swap0 attempt2 Mobile Number
+                (False, "", ""),                         # swap0 attempt2 Get Code
+                (False, "", ""),                         # swap0 attempt3 Mobile Number
+                (False, "", ""),                         # swap0 attempt3 Get Code
+                (True, "edit the number", ""),           # swap1 edit the number
+                (False, "", ""),                         # is_split_box
+                (False, "", ""),                         # wrong code check
+                (False, "", ""),                         # still_sms check
+                (True, "Update password", ""),           # ok_after check
+            ]
+            device.wait_and_input_text.return_value = True
+            device.input_otp_digits.return_value = True
+            device.wait_and_tap_selector.return_value = True
+
+            with patch("core.aliexpress_reg.handle_captcha_if_needed", return_value=True), patch(
+                "core.aliexpress_reg.poll_phone_code",
+                side_effect=["", "", "", "998877"],
+            ) as mock_poll, patch("core.aliexpress_reg.time.sleep"):
+                ok = _input_phone_code_step(
+                    device, state, phone1, phone_pool=p_pool, timeout=10, from_email_flow=False, log=lambda _m: None
+                )
+
+            self.assertTrue(ok)
+            self.assertEqual(state.phone_account.sdt, "2222222222")
+            self.assertEqual(state.last_phone_code, "998877")
+            self.assertEqual(mock_poll.call_count, 4)
+            device.wait_and_input_text.assert_any_call("2222222222", selector="EditText[0]", clear=True, timeout=15)
+
+    def test_updater_version_comparison_and_manifest_check(self):
+        from core.updater import check_for_update, is_newer_version, parse_version
+
+        self.assertEqual(parse_version("v2.1.10"), (2, 1, 10))
+        self.assertTrue(is_newer_version("2.1.2", "2.1.1"))
+        self.assertTrue(is_newer_version("2.1.10", "2.1.2"))
+        self.assertFalse(is_newer_version("2.1.1", "2.1.1"))
+
+        fake_resp = Mock()
+        fake_resp.json.return_value = {
+            "version": "2.2.0",
+            "download_url": "https://example.com/AliExpressPhoneAutomation.exe",
+            "notes": "Fix bug + update port",
+        }
+        sess = Mock()
+        sess.get.return_value.__enter__ = Mock(return_value=fake_resp)
+        sess.get.return_value.__exit__ = Mock(return_value=False)
+
+        info = check_for_update("https://example.com/version.json", current_version="2.1.1", session=sess)
+        self.assertIsNotNone(info)
+        self.assertEqual(info.version, "2.2.0")
+        self.assertEqual(info.download_url, "https://example.com/AliExpressPhoneAutomation.exe")
+
+        fake_resp.json.return_value = {"version": "2.1.1", "download_url": "https://example.com/app.exe"}
+        self.assertIsNone(check_for_update("https://example.com/version.json", current_version="2.1.1", session=sess))
+
+    def test_reset_device_uses_custom_changer_base_url(self):
+        from core.account_pool import DeviceResetSpec
+        from core.device_reset import reset_device
+
+        device = Mock(device_id="SER999")
+        spec = DeviceResetSpec(serial="SER999", changer_tool="OneChanger", sock="1.2.3.4:9093:u:p")
+        ok_resp = Mock()
+        ok_resp.json.return_value = {"Success": True}
+        sess = Mock()
+        sess.get.return_value.__enter__ = Mock(return_value=ok_resp)
+        sess.get.return_value.__exit__ = Mock(return_value=False)
+
+        with patch("core.device_reset.ensure_wifi_connected", return_value=True), patch("core.device_reset.time.sleep"):
+            reset_device(
+                device,
+                reset_spec=spec,
+                changer_base_url="http://localhost:60005",
+                clear_firefox=False,
+                session=sess,
+                log_fn=lambda _m: None,
+            )
+
+        called_urls = [c.args[0] for c in sess.get.call_args_list]
+        self.assertEqual(called_urls, ["http://localhost:60005/change", "http://localhost:60005/configSock"])
 
 
 if __name__ == "__main__":

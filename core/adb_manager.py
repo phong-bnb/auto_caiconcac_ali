@@ -28,6 +28,11 @@ from config import (
     get_bundle_dir,
 )
 from core.human_motion import random_delay
+
+
+def _no_window_flags() -> int:
+    """Ẩn cửa sổ console khi gọi adb.exe trên Windows."""
+    return int(getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)) if os.name == "nt" else 0
 from core.session_timer import SessionExpired, remaining, sleep
 
 try:
@@ -40,6 +45,7 @@ URL_BAR_RESOURCE_KEYS = (
     "ADDRESSBAR_URL_BOX",
     "ADDRESSBAR_URL",
     "mozac_browser_toolbar_url_view",
+    "mozac_browser_toolbar_edit_url_view",
     "url_field",
     "url_bar",
     "location_bar",
@@ -146,6 +152,7 @@ class ADBDevice:
                 encoding="utf-8",
                 errors="ignore",
                 timeout=timeout,
+                creationflags=_no_window_flags(),
             )
             if result.returncode:
                 raise RuntimeError(result.stderr.strip() or result.stdout.strip() or "ADB thất bại")
@@ -336,6 +343,22 @@ class ADBDevice:
             ])
         sleep(1.5)
         self.dismiss_browser_first_run(max_steps=3)
+        try:
+            on_trending = any(
+                "trending on google" in (n.get("text") or "").lower()
+                for n in self.ui_nodes()
+            )
+        except Exception:
+            on_trending = False
+        if on_trending or self.is_keyboard_shown():
+            self.press_enter()
+            sleep(1.0)
+            try:
+                if any("trending on google" in (n.get("text") or "").lower() for n in self.ui_nodes()):
+                    self.press_back()
+                    sleep(0.8)
+            except Exception:
+                pass
         return True
 
     def open_home_feed(self, browser_package: Optional[str] = None) -> bool:
@@ -429,12 +452,14 @@ class ADBDevice:
                 [adb_path(), "-s", self.device_id, "shell", "uiautomator", "dump", "/sdcard/dump.xml"],
                 capture_output=True,
                 timeout=6,
+                creationflags=_no_window_flags(),
             )
             if res.returncode == 0:
                 cat_res = subprocess.run(
                     [adb_path(), "-s", self.device_id, "shell", "cat", "/sdcard/dump.xml"],
                     capture_output=True,
                     timeout=6,
+                    creationflags=_no_window_flags(),
                 )
                 if cat_res.stdout and b"<hierarchy" in cat_res.stdout:
                     return ET.fromstring(cat_res.stdout)
@@ -443,11 +468,14 @@ class ADBDevice:
         return None
 
     def ui_nodes(self) -> List[Any]:
-        """Lấy danh sách các node UI đang bật trên màn hình."""
+        """Lấy danh sách các node UI đang bật hoặc bấm được trên màn hình."""
         root = self._dump_xml_root()
         if root is None:
             return []
-        return [n for n in root.iter("node") if n.get("enabled") == "true"]
+        return [
+            n for n in root.iter("node")
+            if n.get("enabled") == "true" or n.get("clickable") == "true"
+        ]
 
     def dump_native_nodes(self) -> List[Any]:
         """Chỉ lấy node native của trình duyệt/hệ thống, dừng trước WebView/GeckoView."""
@@ -624,21 +652,29 @@ class ADBDevice:
             remaining()
             nodes = self.ui_nodes()
             for sel in sel_list:
-                # Ưu tiên exact match trước
+                # Ưu tiên exact match & node bấm được (clickable/Button) trước để không bấm nhầm tiêu đề trang
                 for exact in (True, False):
-                    for n in nodes:
-                        b = _parse_bounds_str(n.get("bounds") or "")
-                        if not b:
-                            continue
-                        if isinstance(sel, str) and not sel.startswith("id=") and exact:
-                            s_low = sel.strip().lower()
-                            if (n.get("text") or "").strip().lower() != s_low and (n.get("content-desc") or "").strip().lower() != s_low:
+                    for prefer_clk in (True, False):
+                        for n in nodes:
+                            rid = n.get("resource-id") or ""
+                            if not (isinstance(sel, str) and sel.startswith("id=")):
+                                if any(k in rid for k in URL_BAR_RESOURCE_KEYS):
+                                    continue
+                            b = _parse_bounds_str(n.get("bounds") or "")
+                            if not b:
                                 continue
-                        elif not self._node_matches_selector(n, sel):
-                            continue
-                        self.tap((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)
-                        sleep(0.5)
-                        return True
+                            is_clk = n.get("clickable") == "true" or (n.get("class") or "").endswith("Button")
+                            if prefer_clk and not is_clk:
+                                continue
+                            if isinstance(sel, str) and not sel.startswith("id=") and exact:
+                                s_low = sel.strip().lower()
+                                if (n.get("text") or "").strip().lower() != s_low and (n.get("content-desc") or "").strip().lower() != s_low:
+                                    continue
+                            elif not self._node_matches_selector(n, sel):
+                                continue
+                            self.tap((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)
+                            sleep(0.5)
+                            return True
             if time.monotonic() >= end:
                 return False
             sleep(min(poll_interval, max(0.1, end - time.monotonic())))
@@ -658,11 +694,16 @@ class ADBDevice:
             if (n.get("class") or "").endswith("EditText") and _parse_bounds_str(n.get("bounds") or "")
         ]
         # Loại bỏ thanh URL trình duyệt để không gõ nhầm email/password vào thanh địa chỉ Firefox
-        web_edits = [
-            n for n in edits
-            if not any(k in (n.get("resource-id") or "") for k in URL_BAR_RESOURCE_KEYS)
-        ]
-        target_list = web_edits or edits
+        web_edits = []
+        for n in edits:
+            rid = n.get("resource-id") or ""
+            if any(k in rid for k in URL_BAR_RESOURCE_KEYS):
+                continue
+            b = _parse_bounds_str(n.get("bounds") or "")
+            if b and b[3] <= 320:
+                continue
+            web_edits.append(n)
+        target_list = web_edits
         if 0 <= idx < len(target_list):
             return target_list[idx]
         return None
@@ -720,12 +761,12 @@ class ADBDevice:
         *,
         target_selector: str = "EditText[0]",
         clear_count: int = 6,
-        key_delay: float = 0.25,
+        key_delay: float = 0.35,
         timeout: float = 10.0,
     ) -> bool:
         """
-        Nhập dãy mã OTP số vào ô nhập liệu (hỗ trợ cả ô 6 chữ số tách rời trên AliExpress):
-        Focus ô đầu tiên, chạm phím số trên bàn phím ảo nếu hiển thị hoặc gửi KEYCODE_0..9 qua ADB.
+        Nhập dãy mã OTP số vào ô nhập liệu (hỗ trợ cả ô 4/6 chữ số tách rời trên AliExpress):
+        Focus ô đầu tiên, gửi KEYCODE_0..9 qua ADB và kiểm tra lại từng ô nếu bị rớt số.
         """
         seq = "".join(ch for ch in str(digits or "") if ch.isdigit())
         if not seq:
@@ -742,16 +783,42 @@ class ADBDevice:
 
         if node is not None:
             self.tap_node(node)
-            sleep(0.5)
+            sleep(0.8)
 
+        u2_dev = self.get_u2()
         for _ in range(max(0, int(clear_count))):
-            self.execute_cmd(["shell", "input", "keyevent", "67"], timeout=5)  # KEYCODE_DEL
+            try:
+                if u2_dev is not None:
+                    u2_dev.press("del")
+                else:
+                    self.execute_cmd(["shell", "input", "keyevent", "67"], timeout=8)
+            except SessionExpired:
+                raise
+            except Exception:
+                break
 
         # Thử gõ phím số qua keyevent Android (7='0' .. 16='9') — hoạt động ổn định trên cả Gboard & WebView OTP boxes
         for ch in seq:
             keycode = str(7 + int(ch))
-            self.execute_cmd(["shell", "input", "keyevent", keycode], timeout=5)
+            try:
+                self.execute_cmd(["shell", "input", "keyevent", keycode], timeout=10)
+            except SessionExpired:
+                raise
+            except Exception:
+                self.execute_cmd(["shell", "input", "keyevent", keycode], timeout=10)
             sleep(random.uniform(key_delay, key_delay + 0.15))
+
+        # Nếu là các ô OTP tách rời mà ô cuối vẫn trống -> điền bù trực tiếp vào từng ô còn thiếu
+        if len(seq) in (4, 6):
+            last_box = self._find_edit_text_node(selector="", instance=len(seq) - 1)
+            if last_box is not None and not (last_box.get("text") or "").strip():
+                for idx, ch in enumerate(seq):
+                    box = self._find_edit_text_node(selector="", instance=idx)
+                    if box is not None and not (box.get("text") or "").strip():
+                        self.tap_node(box)
+                        sleep(0.25)
+                        self.execute_cmd(["shell", "input", "keyevent", str(7 + int(ch))], timeout=5)
+                        sleep(0.25)
         return True
 
     def like_or_add_to_cart(self) -> str:
@@ -829,7 +896,12 @@ def list_connected_devices() -> List[str]:
     """Quét và trả về danh sách Device ID của tất cả các thiết bị đang kết nối ADB."""
     try:
         result = subprocess.run(
-            [adb_path(), "devices"], capture_output=True, text=True, timeout=15, check=True
+            [adb_path(), "devices"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+            creationflags=_no_window_flags(),
         )
         lines = result.stdout.strip().split("\n")[1:]
         devices = []

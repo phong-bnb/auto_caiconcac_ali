@@ -3,7 +3,7 @@ chcp 65001 >nul
 setlocal EnableExtensions
 cd /d "%~dp0"
 
-set "APP_NAME=AliExpressPhoneAuto"
+set "APP_NAME=AliExpressPhoneAutomation"
 
 echo ============================================================================
 echo   DONG GOI %APP_NAME%.exe (WINDOWS ONEFILE + ADB + FIREFOX + REG ACC)

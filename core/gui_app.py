@@ -19,11 +19,12 @@ import time
 import tkinter as tk
 from datetime import datetime
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from config import (
     ACCOUNTS_CSV_FILE,
+    APP_VERSION,
     BROWSE_CATEGORIES,
     DEVICES_CONFIG_FILE,
     MAIL_POOL_FILE,
@@ -31,6 +32,7 @@ from config import (
     RESET_CONFIG,
     SCHEDULE,
     SEARCH_KEYWORDS,
+    UPDATE_CONFIG,
     VIEW_BEFORE_REG_MINUTES,
 )
 from core.account_pool import (
@@ -55,6 +57,7 @@ from core.scenarios import run_device_session, run_view_links_session
 from core.scheduler import run_scheduler
 from core.scrcpy_monitor import PersistentScrcpyWindow
 from core.session_timer import stop_signal
+from core.updater import UpdateInfo, check_for_update, download_and_launch_updater
 from core.u2_driver import (
     BROWSER_UI_LABELS,
     U2DeviceWrapper,
@@ -68,7 +71,6 @@ from core.u2_driver import (
 )
 
 APP_TITLE = "AliExpress Phone Automation"
-APP_VERSION = "2.1.0"
 
 _FILE_LOG_LOCK = threading.Lock()
 
@@ -329,7 +331,7 @@ class EbayAutomationApp(tk.Tk):
         ensure_data_files_exist()
         self.app_dir = get_app_dir()
         self.config_file = self.app_dir / "config.json"
-        self.db_file = self.app_dir / "ebay_automation.db"
+        self.db_file = self.app_dir / "aliexpress_automation.db"
         self.log_dir = self.app_dir / "logs"
 
         self.title(f"{APP_TITLE} - v{APP_VERSION}")
@@ -355,6 +357,7 @@ class EbayAutomationApp(tk.Tk):
         self.device_names: Dict[str, str] = {}
         self._cached_scrcpy_path: str = find_scrcpy_executable() or ""
         self._app_icon_photo = None
+        self._pending_update: Optional[UpdateInfo] = None
 
         self._build_styles()
         self._build_ui()
@@ -365,6 +368,7 @@ class EbayAutomationApp(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.after(100, self._process_ui_events)
         self.after(300, self.scan_devices)
+        self.after(1500, self._check_update_in_background)
 
     def _apply_window_icon(self) -> None:
         ico, png = find_app_icon_paths()
@@ -430,7 +434,22 @@ class EbayAutomationApp(tk.Tk):
         self.dry_run_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(top, text="Chế độ Dry-Run (mô phỏng)", variable=self.dry_run_var).pack(side=tk.LEFT, padx=(0, 8))
 
+        ttk.Label(top, text="Port OneChanger:").pack(side=tk.LEFT, padx=(4, 2))
+        self.changer_port_var = tk.StringVar(value="60000")
+        ttk.Entry(top, textvariable=self.changer_port_var, width=6).pack(side=tk.LEFT, padx=(0, 8))
+
+        self.update_manifest_url_var = tk.StringVar(value=str(UPDATE_CONFIG.get("manifest_url") or ""))
         ttk.Button(top, text="💾 Lưu Cấu Hình", command=self.save_config).pack(side=tk.RIGHT)
+        self.btn_update = ttk.Button(top, text="🔄 Cập nhật", command=self._on_click_update)
+        self.btn_update.pack(side=tk.RIGHT, padx=(0, 6))
+
+        # Banner thông báo khi có bản cập nhật mới (ẩn mặc định)
+        self.update_banner = tk.Frame(self.tab_control, bg="#1e3a5f", padx=8, pady=4)
+        self.update_banner_lbl = tk.Label(
+            self.update_banner, text="", bg="#1e3a5f", fg="#fde047", font=("Segoe UI", 9, "bold")
+        )
+        self.update_banner_lbl.pack(side=tk.LEFT)
+        ttk.Button(self.update_banner, text="⬇ Cập nhật ngay", command=self._on_click_update).pack(side=tk.RIGHT)
 
         # Bảng thiết bị
         tbl_box = ttk.LabelFrame(
@@ -1289,6 +1308,7 @@ class EbayAutomationApp(tk.Tk):
                     sock=str(cfg.get("proxy") or "").strip(),
                     change_ip_link=change_ip_link,
                 )
+                changer_base_url = self._get_changer_base_url()
                 round_idx = 0
                 ok = True
                 while not self.stop_event.is_set():
@@ -1298,6 +1318,7 @@ class EbayAutomationApp(tk.Tk):
                     round_idx += 1
                     self.notify_status(serial, f"Lượt {round_idx}: View & {'Reg' if do_reg else 'Thích/Cart'}")
                     kw_pool = self.active_pool.get_list("keywords") if self.active_pool else []
+                    links_pool = self.active_pool.get_list("links") if self.active_pool else []
                     chosen_kws = random.sample(kw_pool, min(2, len(kw_pool))) if kw_pool else list(SEARCH_KEYWORDS[:2])
                     reg_rec: Dict[str, Any] = {}
                     ok = run_device_session(
@@ -1306,10 +1327,16 @@ class EbayAutomationApp(tk.Tk):
                         duration_seconds=duration_sec,
                         add_watchlist=run_cfg["add_watchlist"],
                         category=run_cfg["category"],
+                        links=links_pool,
+                        shuffle_links=run_cfg["shuffle_links"],
+                        image_swipes=run_cfg["image_swipes"],
+                        scroll_steps=run_cfg["scroll_steps"],
+                        dwell_seconds=run_cfg["dwell_seconds"],
                         mail_pool=mail_adapter,
                         phone_pool=phone_adapter,
                         result_store=self.result_store,
                         reset_spec=reset_spec,
+                        changer_base_url=changer_base_url,
                         do_reset=bool(run_cfg.get("use_reset_changer", True)),
                         do_reg=do_reg,
                         password=str(run_cfg.get("default_password") or ""),
@@ -1471,10 +1498,130 @@ class EbayAutomationApp(tk.Tk):
         self.after(120, self._process_ui_events)
 
     # ------------------------------------------------------------------ CONFIG PERSISTENCE
+    def _get_changer_base_url(self) -> str:
+        raw = str(self.changer_port_var.get() or "").strip()
+        port = 60000
+        if raw.isdigit():
+            val = int(raw)
+            if 1 <= val <= 65535:
+                port = val
+        url = f"http://localhost:{port}"
+        RESET_CONFIG["changer_base_url"] = url
+        return url
+
+    def _show_update_available(self, info: UpdateInfo) -> None:
+        self._pending_update = info
+        self.btn_update.configure(text=f"🔔 Cập nhật v{info.version}")
+        note_part = f" — {info.notes[:80]}" if info.notes else ""
+        self.update_banner_lbl.configure(
+            text=f"🔔 Đã có bản cập nhật mới v{info.version} (bản hiện tại: v{APP_VERSION}){note_part}"
+        )
+        self.update_banner.pack(fill=tk.X, pady=(0, 4), before=self.tab_control.winfo_children()[1])
+        self.append_log(f"[Update] 🔔 Có bản cập nhật mới v{info.version}! Bấm 'Cập nhật' để nâng cấp.")
+
+    def _check_update_in_background(self, *, notify_if_latest: bool = False) -> None:
+        url = str(self.update_manifest_url_var.get() or "").strip()
+        if not url:
+            return
+
+        def _worker() -> None:
+            try:
+                info = check_for_update(url, current_version=APP_VERSION)
+                if info is not None:
+                    self.after(0, lambda i=info: self._show_update_available(i))
+                elif notify_if_latest:
+                    self.after(
+                        0,
+                        lambda: messagebox.showinfo(
+                            "Kiểm tra cập nhật",
+                            f"Bạn đang dùng phiên bản mới nhất (v{APP_VERSION}).",
+                            parent=self,
+                        ),
+                    )
+            except Exception as exc:
+                self.append_log(f"[Update] Kiểm tra cập nhật thất bại: {exc}")
+                if notify_if_latest:
+                    self.after(
+                        0,
+                        lambda e=exc: messagebox.showerror(
+                            "Lỗi kiểm tra cập nhật", f"Không kiểm tra được bản mới:\n{e}", parent=self
+                        ),
+                    )
+
+        threading.Thread(target=_worker, daemon=True, name="UpdateChecker").start()
+
+    def _apply_update_async(self, info: UpdateInfo) -> None:
+        if not getattr(sys, "frozen", False):
+            messagebox.showinfo(
+                "Cập nhật",
+                f"Có bản mới v{info.version}.\nLink tải:\n{info.download_url}\n\n"
+                "(Tính năng tự thay thế file .exe chỉ chạy khi mở từ bản đóng gói .exe.)",
+                parent=self,
+            )
+            return
+
+        self.append_log(f"[Update] Đang tải bản v{info.version} từ {info.download_url}...")
+        self.btn_update.configure(state=tk.DISABLED, text="⏳ Đang tải...")
+
+        def _dl_worker() -> None:
+            try:
+                last_pct = [-1]
+
+                def _prog(done: int, total: int) -> None:
+                    if total > 0:
+                        pct = int(done * 100 / total)
+                        if pct >= last_pct[0] + 20:
+                            last_pct[0] = pct
+                            self.append_log(f"[Update] Đã tải {pct}% ({done // 1024} KB)...")
+
+                download_and_launch_updater(info.download_url, Path(sys.executable), progress_cb=_prog)
+                self.append_log("[Update] Tải xong! Đang khởi động lại ứng dụng bản mới...")
+                self.after(0, self._on_close)
+            except Exception as exc:
+                self.append_log(f"[Update] Lỗi tải bản cập nhật: {exc}")
+                self.after(0, lambda: self.btn_update.configure(state=tk.NORMAL, text="🔄 Cập nhật"))
+                self.after(
+                    0,
+                    lambda e=exc: messagebox.showerror("Lỗi cập nhật", f"Không tải được bản mới:\n{e}", parent=self),
+                )
+
+        threading.Thread(target=_dl_worker, daemon=True, name="UpdateDownloader").start()
+
+    def _on_click_update(self) -> None:
+        if self._pending_update is not None:
+            info = self._pending_update
+            msg = f"Đã có bản mới v{info.version} (hiện tại: v{APP_VERSION})."
+            if info.notes:
+                msg += f"\n\nThay đổi:\n{info.notes}"
+            msg += "\n\nBạn có muốn tải và cập nhật ngay không?"
+            if messagebox.askyesno("Cập nhật phần mềm", msg, parent=self):
+                self._apply_update_async(info)
+            return
+
+        cur_url = str(self.update_manifest_url_var.get() or "").strip()
+        new_url = simpledialog.askstring(
+            "Cập nhật phần mềm",
+            "Nhập link file version.json (ví dụ GitHub Releases raw JSON):\n"
+            'Định dạng JSON: {"version": "2.1.2", "download_url": "https://.../AliExpressPhoneAutomation.exe"}',
+            initialvalue=cur_url,
+            parent=self,
+        )
+        if new_url is None:
+            return
+        new_url = new_url.strip()
+        self.update_manifest_url_var.set(new_url)
+        self._write_config_quietly()
+        if not new_url:
+            return
+        self._check_update_in_background(notify_if_latest=True)
+
     def _write_config_quietly(self) -> None:
         self._sync_rows_to_memory()
+        self._get_changer_base_url()
         data = {
             "scrcpy_path": self.scrcpy_path_var.get().strip(),
+            "changer_port": str(self.changer_port_var.get() or "60000").strip(),
+            "update_manifest_url": str(self.update_manifest_url_var.get() or "").strip(),
             "show_device": bool(self.show_device_var.get()),
             "dry_run": bool(self.dry_run_var.get()),
             "run_mode": self.run_mode_var.get(),
@@ -1538,6 +1685,11 @@ class EbayAutomationApp(tk.Tk):
             return
         if data.get("scrcpy_path"):
             self.scrcpy_path_var.set(str(data["scrcpy_path"]))
+        if data.get("changer_port"):
+            self.changer_port_var.set(str(data["changer_port"]).strip())
+            self._get_changer_base_url()
+        if data.get("update_manifest_url"):
+            self.update_manifest_url_var.set(str(data["update_manifest_url"]).strip())
         self.show_device_var.set(bool(data.get("show_device", False)))
         self.dry_run_var.set(bool(data.get("dry_run", False)))
         if data.get("run_mode"):

@@ -1,6 +1,6 @@
 """
 Reset thiết bị trước phiên làm việc mới:
-1. Gọi API OneChanger / MiChanger (http://localhost:9999/change + /configSock hoặc /setsocks).
+1. Gọi API OneChanger / MiChanger (http://localhost:60000/change + /configSock hoặc /setsocks).
 2. Gọi link đổi IP (nếu có cấu hình trong data/devices.txt).
 3. Đảm bảo bật Wi-Fi và kết nối mạng.
 4. Clear dữ liệu trình duyệt Firefox (pm clear org.mozilla.firefox) + cấp quyền tránh First-Run.
@@ -43,7 +43,7 @@ def _build_changer_endpoints(
     return endpoints
 
 
-def ensure_wifi_connected(adb_device, *, max_attempts: int = 6, log_fn: Optional[Callable[[str], None]] = None) -> bool:
+def ensure_wifi_connected(adb_device, *, max_attempts: int = 15, log_fn: Optional[Callable[[str], None]] = None) -> bool:
     """Bật Wi-Fi qua ADB và chờ có kết nối mạng."""
     log = log_fn or (lambda _msg: None)
     for attempt in range(1, max_attempts + 1):
@@ -65,6 +65,7 @@ def reset_device(
     *,
     reset_spec: Optional[DeviceResetSpec] = None,
     changer_tool: Optional[str] = None,
+    changer_base_url: Optional[str] = None,
     clear_firefox: Optional[bool] = None,
     enable_wifi: Optional[bool] = None,
     session: Optional[requests.Session] = None,
@@ -82,7 +83,7 @@ def reset_device(
     tool_mode = changer_tool if changer_tool is not None else RESET_CONFIG["changer_tool"]
     do_clear_ff = RESET_CONFIG["clear_firefox_data"] if clear_firefox is None else clear_firefox
     do_wifi = RESET_CONFIG["enable_wifi"] if enable_wifi is None else enable_wifi
-    base_url = RESET_CONFIG.get("changer_base_url", "http://localhost:9999")
+    base_url = (changer_base_url or RESET_CONFIG.get("changer_base_url") or "http://localhost:60000").strip()
 
     endpoints = _build_changer_endpoints(
         adb_device.device_id,

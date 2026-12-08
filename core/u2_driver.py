@@ -749,10 +749,13 @@ class U2DeviceWrapper(ADBDevice):
         """Đọc cây XML cực nhanh bằng `uiautomator2.dump_hierarchy`, fallback sang ADB nếu lỗi."""
         if self._u2 is not None:
             try:
-                xml_str = self._u2.dump_hierarchy(compressed=True)
+                xml_str = self._u2.dump_hierarchy(compressed=False)
                 if xml_str and "<hierarchy" in xml_str:
                     root = ET.fromstring(xml_str)
-                    return [n for n in root.iter("node") if n.get("enabled") == "true"]
+                    return [
+                        n for n in root.iter("node")
+                        if n.get("enabled") == "true" or n.get("clickable") == "true"
+                    ]
             except Exception:
                 pass
         return super().ui_nodes()
