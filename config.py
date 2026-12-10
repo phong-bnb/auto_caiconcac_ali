@@ -156,7 +156,7 @@ REG_CONFIG = {
     "action_timeout": 45,
 }
 
-APP_VERSION = "2.1.1"
+APP_VERSION = "2.1.2"
 UPDATE_CONFIG = {
     "app_version": APP_VERSION,
     "manifest_url": "https://raw.githubusercontent.com/phong-bnb/auto_caiconcac_ali/main/version.json",

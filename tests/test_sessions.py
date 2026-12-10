@@ -418,7 +418,7 @@ class SessionAndAliExpressTests(unittest.TestCase):
             self.assertEqual(p_pool.remaining(), 1)
             with closing(sqlite3.connect(str(Path(d) / "accounts.db"))) as conn:
                 row = conn.execute("SELECT email, password, status, sdt FROM execution_records").fetchone()
-            self.assertEqual(row, ("alice@hotmail.com", "MyStrong!Pass1", "success", ""))
+            self.assertEqual(row, ("alice@hotmail.com|pw|rt|cid", "MyStrong!Pass1", "success", ""))
 
     def test_run_device_session_views_product_links_before_reg(self):
         device = Mock(device_id="dev1", detected_browser=DEFAULT_BROWSER, width=1080, height=2400)
@@ -500,7 +500,10 @@ class SessionAndAliExpressTests(unittest.TestCase):
             self.assertTrue(any("Keep shopping" in s for s in tapped_selectors))
             with closing(sqlite3.connect(str(Path(d) / "accounts.db"))) as conn:
                 row = conn.execute("SELECT email, password, status, sdt FROM execution_records").fetchone()
-            self.assertEqual(row, ("bob@hotmail.com", "MyStrong!Pass2", "success", "6674361332"))
+            self.assertEqual(
+                row,
+                ("bob@hotmail.com|pw|rt|cid", "MyStrong!Pass2", "success", "6674361332|https://sms222.us?token=t1"),
+            )
 
     def test_input_phone_code_step_swaps_phone_after_three_failures(self):
         from core.aliexpress_reg import RegSessionState, _input_phone_code_step

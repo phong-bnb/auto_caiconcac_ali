@@ -831,8 +831,8 @@ def register_aliexpress_account(
         return False
     finally:
         rec = {
-            "sdt": state.phone_account.sdt if state.phone_account else "",
-            "email": mail_acc.email,
+            "sdt": state.phone_account.raw_line if state.phone_account else "",
+            "email": mail_acc.raw_line,
             "password": pwd,
             "link": state.phone_account.sms_url if state.phone_account else "",
             "is_mail_added": is_mail_added,
