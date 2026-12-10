@@ -39,6 +39,7 @@ from core.account_pool import (
     AccountResultStore,
     DeviceResetSpec,
     ensure_data_files_exist,
+    normalize_mail_line,
     parse_mail_line,
     parse_phone_line,
 )
@@ -169,6 +170,7 @@ class QueueBoxWidget(ttk.LabelFrame):
         on_save_quietly: Callable[[], None],
         get_active_pool: Callable[[], Optional[MultiQueuePool]],
         default_lines: Optional[List[str]] = None,
+        line_normalizer: Optional[Callable[[str], str]] = None,
     ):
         super().__init__(parent, text=f"{title} (0 mục)", padding=(6, 6))
         self.key = key
@@ -176,6 +178,7 @@ class QueueBoxWidget(ttk.LabelFrame):
         self.on_log = on_log
         self.on_save_quietly = on_save_quietly
         self.get_active_pool = get_active_pool
+        self.line_normalizer = line_normalizer
 
         bar = ttk.Frame(self)
         bar.pack(fill=tk.X, pady=(0, 4))
@@ -199,8 +202,17 @@ class QueueBoxWidget(ttk.LabelFrame):
         self.text.bind("<<Paste>>", lambda _e: self.after(25, lambda: self.sanitize(log_changes=True)))
         self.text.bind("<FocusOut>", lambda _e: self.sanitize(log_changes=False))
 
+    def _clean_items(self, raw_data: Any) -> Tuple[List[str], int, int]:
+        cleaned, dup_cnt, empty_cnt = clean_unique_lines(raw_data)
+        if self.line_normalizer is not None and cleaned:
+            normalized = [self.line_normalizer(line) for line in cleaned]
+            cleaned, dup2, empty2 = clean_unique_lines(normalized)
+            dup_cnt += dup2
+            empty_cnt += empty2
+        return cleaned, dup_cnt, empty_cnt
+
     def get_lines(self) -> List[str]:
-        cleaned, _, _ = clean_unique_lines(self.text.get("1.0", "end-1c"))
+        cleaned, _, _ = self._clean_items(self.text.get("1.0", "end-1c"))
         return cleaned
 
     def set_lines(self, lines: List[str]) -> None:
@@ -220,7 +232,7 @@ class QueueBoxWidget(ttk.LabelFrame):
 
     def sanitize(self, log_changes: bool = False) -> List[str]:
         raw = self.text.get("1.0", "end-1c")
-        cleaned, dup_cnt, empty_cnt = clean_unique_lines(raw)
+        cleaned, dup_cnt, empty_cnt = self._clean_items(raw)
         new_text = "\n".join(cleaned)
         if new_text != raw.strip():
             self.set_lines(cleaned)
@@ -241,7 +253,12 @@ class QueueBoxWidget(ttk.LabelFrame):
                     parent=self,
                 )
                 return
-            added, dup_c, empty_c = pool.append_items(self.key, raw_text)
+            if self.line_normalizer is not None:
+                norm_lines, _, _ = self._clean_items(raw_text)
+                raw_for_pool: Any = norm_lines
+            else:
+                raw_for_pool = raw_text
+            added, dup_c, empty_c = pool.append_items(self.key, raw_for_pool)
             rem = pool.remaining_counts().get(self.key, 0)
             self.on_log(
                 f"[{self.base_title}] Nạp chồng trực tiếp từ {source_label}: +{added} mới "
@@ -249,7 +266,7 @@ class QueueBoxWidget(ttk.LabelFrame):
             )
             return
 
-        cleaned_new, dup_in, empty_in = clean_unique_lines(raw_text)
+        cleaned_new, dup_in, empty_in = self._clean_items(raw_text)
         if append:
             cur = self.get_lines()
             merged, dup_merge, _ = clean_unique_lines(cur + cleaned_new)
@@ -678,7 +695,13 @@ class EbayAutomationApp(tk.Tk):
             q_grid, "links", "Danh sách Link sản phẩm (View Link)", self.append_log, self._write_config_quietly, get_pool
         )
         self.q_emails = QueueBoxWidget(
-            q_grid, "emails", "Kho Mail DongvanFB (email|pass|refresh_token|client_id)", self.append_log, self._write_config_quietly, get_pool
+            q_grid,
+            "emails",
+            "Kho Mail DongvanFB (email|pass|refresh_token|client_id)",
+            self.append_log,
+            self._write_config_quietly,
+            get_pool,
+            line_normalizer=normalize_mail_line,
         )
         self.q_phones = QueueBoxWidget(
             q_grid, "phones", "Kho Phone SMS222 dự phòng (sdt|https://sms222.us?token=...)", self.append_log, self._write_config_quietly, get_pool

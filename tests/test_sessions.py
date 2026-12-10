@@ -192,6 +192,22 @@ class SessionAndAliExpressTests(unittest.TestCase):
             self.assertEqual(p_pool.remaining(), 1)
             self.assertIn("6674361332|https://sms222.us?token=t1", phone_file.read_text(encoding="utf-8"))
 
+    def test_parse_mail_line_strips_trailing_recovery_mail(self):
+        from core.account_pool import normalize_mail_line, parse_mail_line
+
+        raw = "patriciawalker5wepgrvj@hotmail.com|pw123|M.C536_RT|9e5f94bc-e8a4|patriciawalker@fviainboxes.com"
+        acc = parse_mail_line(raw)
+        self.assertIsNotNone(acc)
+        self.assertEqual(acc.email, "patriciawalker5wepgrvj@hotmail.com")
+        self.assertEqual(acc.password, "pw123")
+        self.assertEqual(acc.refresh_token, "M.C536_RT")
+        self.assertEqual(acc.client_id, "9e5f94bc-e8a4")
+        self.assertEqual(
+            acc.raw_line,
+            "patriciawalker5wepgrvj@hotmail.com|pw123|M.C536_RT|9e5f94bc-e8a4",
+        )
+        self.assertEqual(normalize_mail_line(raw), acc.raw_line)
+
     def test_account_result_store_writes_csv_and_sqlite(self):
         with tempfile.TemporaryDirectory() as d:
             csv_path = Path(d) / "accounts.csv"

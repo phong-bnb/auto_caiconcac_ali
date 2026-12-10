@@ -60,15 +60,22 @@ def parse_mail_line(line: str) -> Optional[MailAccount]:
     if not raw or raw.startswith("#"):
         return None
     parts = [p.strip() for p in raw.split("|")]
-    if len(parts) != 4 or not all(parts):
+    if len(parts) < 4 or not all(parts[:4]):
         return None
+    core_parts = parts[:4]
     return MailAccount(
-        email=parts[0],
-        password=parts[1],
-        refresh_token=parts[2],
-        client_id=parts[3],
-        raw_line="|".join(parts),
+        email=core_parts[0],
+        password=core_parts[1],
+        refresh_token=core_parts[2],
+        client_id=core_parts[3],
+        raw_line="|".join(core_parts),
     )
+
+
+def normalize_mail_line(line: str) -> str:
+    """Chuẩn hóa dòng mail (bỏ mail khôi phục ở cuối nếu có, giữ 4 phần đầu)."""
+    acc = parse_mail_line(line)
+    return acc.raw_line if acc is not None else (line or "").strip()
 
 
 def parse_phone_line(line: str) -> Optional[PhoneAccount]:

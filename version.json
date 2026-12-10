@@ -1,5 +1,5 @@
 {
   "version": "2.1.2",
   "download_url": "https://github.com/phong-bnb/auto_caiconcac_ali/releases/download/v2.1.2/AliExpressPhoneAutomation.exe",
-  "notes": "Luu day du chuoi mail (pass|token|client_id) va phone (sdt|link) vao bang luu tru."
+  "notes": "Luu day du mail|pass|token|client_id & sdt|link; tu dong cat mail khoi phuc o cuoi."
 }
