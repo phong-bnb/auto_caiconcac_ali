@@ -1,5 +1,5 @@
 {
-  "version": "2.1.5",
-  "download_url": "https://github.com/phong-bnb/auto_caiconcac_ali/releases/download/v2.1.5/AliExpressPhoneAutomation.exe",
-  "notes": "Fix keo thanh truot Slider (dung swipe chuan Android + bo goi thua CapMonster cho thanh trang)."
+  "version": "2.1.6",
+  "download_url": "https://github.com/phong-bnb/auto_caiconcac_ali/releases/download/v2.1.6/AliExpressPhoneAutomation.exe",
+  "notes": "Fix nhan dien man hinh 'Use SMS verification code' / 'Add mobile number' sau khi lay SDT."
 }

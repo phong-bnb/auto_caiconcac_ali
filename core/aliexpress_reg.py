@@ -247,12 +247,25 @@ def _input_phone_code_step(
 ) -> bool:
     """Chờ màn hình nhập mã SMS, đọc code từ link SMS222, điền code và bấm Verify."""
     visible, matched, _ = device.is_any_element_visible(
-        ["edit the number", "Verify with an SMS Code", "Verify with an SMS code", "Mobile Number"],
+        [
+            "edit the number",
+            "Verify with an SMS Code",
+            "Verify with an SMS code",
+            "Use SMS verification code",
+            "Add mobile number",
+            "Mobile Number",
+            "Phone number",
+            "Get Code",
+        ],
         timeout=timeout,
     )
     if not visible:
         log(f"[{device.device_id}] Không thấy màn hình nhập SMS code.")
         return False
+    if "use sms verification code" in matched.lower():
+        log(f"[{device.device_id}] [OTP-Phone] Thấy 'Use SMS verification code' -> bấm chuyển sang màn nhập SĐT...")
+        device.wait_and_tap_selector(["Use SMS verification code"], timeout=8)
+        time.sleep(2.0)
 
     def _abort_on_challenge() -> bool:
         hit_bad, bad_sel, _ = device.is_any_element_visible(
@@ -303,12 +316,18 @@ def _input_phone_code_step(
 
             # Nếu màn hình yêu cầu nhập SĐT và bấm Get Code
             if not (just_swapped and attempt == 1):
-                has_mobile, _, _ = device.is_any_element_visible(["Mobile Number"], timeout=1.0)
-                has_get_code, _, _ = device.is_any_element_visible(["Get Code"], timeout=1.0)
+                has_mobile, _, _ = device.is_any_element_visible(
+                    ["Mobile Number", "Add mobile number", "Phone number"],
+                    timeout=1.0,
+                )
+                has_get_code, code_btn_sel, _ = device.is_any_element_visible(
+                    ["Get Code", "Get code", "Send code", "Send"],
+                    timeout=1.0,
+                )
                 if has_mobile and has_get_code:
                     device.wait_and_input_text(phone.sdt, selector="EditText[0]", clear=True, timeout=15)
                     device.hide_soft_keyboard()
-                    device.wait_and_tap_selector(["Get Code"], timeout=10)
+                    device.wait_and_tap_selector([code_btn_sel or "Get Code", "Get Code", "Send code"], timeout=10)
                     time.sleep(2.0)
 
             code = poll_phone_code(
