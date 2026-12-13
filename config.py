@@ -156,7 +156,14 @@ REG_CONFIG = {
     "action_timeout": 45,
 }
 
-APP_VERSION = "2.1.2"
+CAPMONSTER_CONFIG = {
+    "enabled": True,
+    "api_key": "",
+    "api_url": "https://api.capmonster.cloud",
+    "timeout": 60.0,
+}
+
+APP_VERSION = "2.1.3"
 UPDATE_CONFIG = {
     "app_version": APP_VERSION,
     "manifest_url": "https://raw.githubusercontent.com/phong-bnb/auto_caiconcac_ali/main/version.json",

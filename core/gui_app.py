@@ -26,6 +26,7 @@ from config import (
     ACCOUNTS_CSV_FILE,
     APP_VERSION,
     BROWSE_CATEGORIES,
+    CAPMONSTER_CONFIG,
     DEVICES_CONFIG_FILE,
     MAIL_POOL_FILE,
     PHONE_POOL_FILE,
@@ -43,6 +44,7 @@ from core.account_pool import (
     parse_mail_line,
     parse_phone_line,
 )
+from core.capmonster import CapMonsterClient
 from core.captcha_handler import set_gui_captcha_handler
 from core.database import EbayDatabase
 from core.db_panel import DbTablePanel
@@ -587,6 +589,8 @@ class EbayAutomationApp(tk.Tk):
         self.typing_max_ms_var = tk.IntVar(value=240)
         self.use_change_ip_before_run_var = tk.BooleanVar(value=False)
         self.use_reset_changer_var = tk.BooleanVar(value=True)
+        self.capmonster_enabled_var = tk.BooleanVar(value=bool(CAPMONSTER_CONFIG.get("enabled", True)))
+        self.capmonster_key_var = tk.StringVar(value=str(CAPMONSTER_CONFIG.get("api_key", "") or ""))
         self.loop_reg_until_empty_var = tk.BooleanVar(value=True)
         self.default_password_var = tk.StringVar(value="")
         self.sched_start_hour_var = tk.IntVar(value=int(SCHEDULE.get("start_hour", 8)))
@@ -641,6 +645,17 @@ class EbayAutomationApp(tk.Tk):
             text="Tự gọi Change IP Link (nếu có) trước khi chạy mỗi máy",
             variable=self.use_change_ip_before_run_var,
         ).grid(row=r, column=0, columnspan=4, sticky=tk.W, pady=(2, 0))
+
+        r += 1
+        f_cm = ttk.Frame(frm_org)
+        f_cm.grid(row=r, column=0, columnspan=4, sticky=tk.W, pady=(4, 0))
+        ttk.Checkbutton(
+            f_cm,
+            text="CapMonster API (lỗi -> bỏ qua máy):",
+            variable=self.capmonster_enabled_var,
+        ).pack(side=tk.LEFT)
+        ttk.Entry(f_cm, textvariable=self.capmonster_key_var, width=26).pack(side=tk.LEFT, padx=(4, 4))
+        ttk.Button(f_cm, text="💰 Check Balance", command=self._check_capmonster_balance).pack(side=tk.LEFT)
 
         # Khung 2: Cấu hình View Link + Add to Cart
         frm_lnk = ttk.LabelFrame(top, text="Cấu hình Chế độ View theo Link + Add to Cart (giống ViewEbay)", padding=8)
@@ -1089,7 +1104,29 @@ class EbayAutomationApp(tk.Tk):
         self.append_log(f"[Re-run Fail] Đã đẩy dữ liệu từ {len(failed)} bản ghi fail quay lại Hàng đợi Tab 2.")
 
     # ------------------------------------------------------------------ RUN WORKERS
+    def _sync_capmonster_config(self) -> None:
+        CAPMONSTER_CONFIG["enabled"] = bool(self.capmonster_enabled_var.get())
+        CAPMONSTER_CONFIG["api_key"] = str(self.capmonster_key_var.get() or "").strip()
+
+    def _check_capmonster_balance(self) -> None:
+        key = str(self.capmonster_key_var.get() or "").strip()
+        if not key:
+            messagebox.showwarning("CapMonster", "Vui lòng nhập CapMonster API Key trước.", parent=self)
+            return
+        self._sync_capmonster_config()
+        self.append_log("[CapMonster] Đang kiểm tra số dư tài khoản...")
+
+        def worker():
+            try:
+                bal = CapMonsterClient(key).get_balance()
+                self.ui_queue.put(("log", f"[CapMonster] Kết nối OK! Số dư hiện tại: ${bal:.4f}"))
+            except Exception as exc:
+                self.ui_queue.put(("log", f"[CapMonster] Kiểm tra thất bại: {exc}"))
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def _collect_run_config(self) -> Dict[str, Any]:
+        self._sync_capmonster_config()
         """Đọc toàn bộ biến cấu hình UI sang dict Python thuần trên Main Thread."""
         return {
             "dry_run": bool(self.dry_run_var.get()),
@@ -1100,6 +1137,8 @@ class EbayAutomationApp(tk.Tk):
             "typing_delay_max_ms": max(0, int(self.typing_max_ms_var.get())),
             "use_change_ip_before_run": bool(self.use_change_ip_before_run_var.get()),
             "use_reset_changer": bool(self.use_reset_changer_var.get()),
+            "capmonster_enabled": bool(self.capmonster_enabled_var.get()),
+            "capmonster_api_key": str(self.capmonster_key_var.get() or "").strip(),
             "loop_reg_until_empty": bool(self.loop_reg_until_empty_var.get()),
             "default_password": str(self.default_password_var.get() or "").strip(),
             "sched_start_hour": int(self.sched_start_hour_var.get()),
@@ -1641,6 +1680,7 @@ class EbayAutomationApp(tk.Tk):
     def _write_config_quietly(self) -> None:
         self._sync_rows_to_memory()
         self._get_changer_base_url()
+        self._sync_capmonster_config()
         data = {
             "scrcpy_path": self.scrcpy_path_var.get().strip(),
             "changer_port": str(self.changer_port_var.get() or "60000").strip(),
@@ -1655,6 +1695,8 @@ class EbayAutomationApp(tk.Tk):
             "typing_delay_max_ms": int(self.typing_max_ms_var.get()),
             "use_change_ip_before_run": bool(self.use_change_ip_before_run_var.get()),
             "use_reset_changer": bool(self.use_reset_changer_var.get()),
+            "capmonster_enabled": bool(self.capmonster_enabled_var.get()),
+            "capmonster_api_key": str(self.capmonster_key_var.get() or "").strip(),
             "loop_reg_until_empty": bool(self.loop_reg_until_empty_var.get()),
             "default_password": str(self.default_password_var.get() or "").strip(),
             "sched_start_hour": int(self.sched_start_hour_var.get()),
@@ -1725,6 +1767,9 @@ class EbayAutomationApp(tk.Tk):
         self.typing_max_ms_var.set(int(data.get("typing_delay_max_ms", 240)))
         self.use_change_ip_before_run_var.set(bool(data.get("use_change_ip_before_run", False)))
         self.use_reset_changer_var.set(bool(data.get("use_reset_changer", True)))
+        self.capmonster_enabled_var.set(bool(data.get("capmonster_enabled", True)))
+        self.capmonster_key_var.set(str(data.get("capmonster_api_key", "") or ""))
+        self._sync_capmonster_config()
         self.loop_reg_until_empty_var.set(bool(data.get("loop_reg_until_empty", True)))
         self.default_password_var.set(str(data.get("default_password", "") or ""))
         self.sched_start_hour_var.set(int(data.get("sched_start_hour", 8)))

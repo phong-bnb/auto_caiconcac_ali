@@ -618,6 +618,90 @@ class SessionAndAliExpressTests(unittest.TestCase):
         called_urls = [c.args[0] for c in sess.get.call_args_list]
         self.assertEqual(called_urls, ["http://localhost:60005/change", "http://localhost:60005/configSock"])
 
+    def test_capmonster_client_balance_and_task_polling(self):
+        from core.capmonster import CapMonsterClient
+
+        sess = Mock()
+        bal_resp = Mock()
+        bal_resp.json.return_value = {"errorId": 0, "balance": 9.875}
+        create_resp = Mock()
+        create_resp.json.return_value = {"errorId": 0, "taskId": "task-123"}
+        proc_resp = Mock()
+        proc_resp.json.return_value = {"errorId": 0, "status": "processing"}
+        ready_resp = Mock()
+        ready_resp.json.return_value = {"errorId": 0, "status": "ready", "solution": {"answer": [True, False]}}
+        sess.post.side_effect = [bal_resp, create_resp, proc_resp, ready_resp]
+
+        client = CapMonsterClient("cm-key-123", session=sess)
+        self.assertAlmostEqual(client.get_balance(), 9.875)
+        with patch("core.capmonster.time.sleep"):
+            sol = client.solve_complex_image(["b64img"], "recaptcha", {"Task": "cars"})
+        self.assertEqual(sol, {"answer": [True, False]})
+
+    def test_capmonster_solve_slider_and_grid_on_device(self):
+        from PIL import Image
+        from core.capmonster import solve_captcha_on_device
+
+        device = Mock(device_id="SER_CM")
+        device.get_screen_size.return_value = (1080, 2400)
+        device.get_u2.return_value = None
+        device.ui_nodes.return_value = [
+            {"text": "Please slide to verify", "bounds": "[120,1100][960,1220]"},
+            {"text": ">>", "resource-id": "nc_1_n1z", "bounds": "[120,1100][240,1220]"},
+        ]
+
+        fake_client = Mock()
+        with patch("core.capmonster._capture_screen_pil", return_value=None), patch(
+            "core.capmonster._is_still_captcha", side_effect=[False]
+        ), patch("core.capmonster.time.sleep"):
+            ok_slider = solve_captcha_on_device(device, "cm-key", client=fake_client, log_fn=lambda _m: None)
+        self.assertTrue(ok_slider)
+        device.swipe.assert_called_once()
+
+        # Grid 3x3 test
+        device.reset_mock()
+        device.get_screen_size.return_value = (1080, 2400)
+        device.get_u2.return_value = None
+        device.ui_nodes.return_value = [
+            {"text": "Select all images with traffic lights", "bounds": "[100,400][980,550]"},
+            {"text": "Verify", "bounds": "[720,1650][940,1750]"},
+        ]
+        fake_client.solve_complex_image.return_value = {"answer": [True, False, False, False, True, False, False, False, False]}
+        with patch("core.capmonster._capture_screen_pil", return_value=Image.new("RGB", (1080, 2400))), patch(
+            "core.capmonster._is_still_captcha", side_effect=[False]
+        ), patch("core.capmonster.time.sleep"):
+            ok_grid = solve_captcha_on_device(device, "cm-key", client=fake_client, log_fn=lambda _m: None)
+        self.assertTrue(ok_grid)
+        # 2 cells tapped + 1 Verify button tap = 3 taps
+        self.assertEqual(device.tap.call_count, 3)
+
+    def test_handle_captcha_if_needed_skips_without_popup_when_capmonster_fails(self):
+        from config import CAPMONSTER_CONFIG
+        from core.captcha_handler import handle_captcha_if_needed
+
+        device = Mock(device_id="SER_CM2")
+        orig_enabled = CAPMONSTER_CONFIG["enabled"]
+        orig_key = CAPMONSTER_CONFIG["api_key"]
+        try:
+            CAPMONSTER_CONFIG["enabled"] = True
+            CAPMONSTER_CONFIG["api_key"] = "cm-key"
+            with patch("core.captcha_handler.is_captcha_present", return_value=True), patch(
+                "core.captcha_handler.show_captcha_dialog"
+            ) as dlg_mock, patch("core.capmonster.solve_captcha_on_device", return_value=False):
+                self.assertFalse(handle_captcha_if_needed(device))
+                dlg_mock.assert_not_called()
+
+            with patch("core.captcha_handler.is_captcha_present", return_value=True), patch(
+                "core.captcha_handler.show_captcha_dialog"
+            ) as dlg_mock, patch("core.capmonster.solve_captcha_on_device", return_value=True), patch(
+                "core.captcha_handler.time.sleep"
+            ):
+                self.assertTrue(handle_captcha_if_needed(device))
+                dlg_mock.assert_not_called()
+        finally:
+            CAPMONSTER_CONFIG["enabled"] = orig_enabled
+            CAPMONSTER_CONFIG["api_key"] = orig_key
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,5 +1,5 @@
 {
-  "version": "2.1.2",
-  "download_url": "https://github.com/phong-bnb/auto_caiconcac_ali/releases/download/v2.1.2/AliExpressPhoneAutomation.exe",
-  "notes": "Luu day du mail|pass|token|client_id & sdt|link; tu dong cat mail khoi phuc o cuoi."
+  "version": "2.1.3",
+  "download_url": "https://github.com/phong-bnb/auto_caiconcac_ali/releases/download/v2.1.3/AliExpressPhoneAutomation.exe",
+  "notes": "Tich hop CapMonster Cloud API tu dong giai Captcha (Slider + Grid), loi tu bo qua thiet bi."
 }

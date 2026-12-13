@@ -9,7 +9,7 @@ import time
 import tkinter as tk
 from tkinter import messagebox, ttk
 from typing import Callable, Optional
-from config import CAPTCHA_KEYWORDS
+from config import CAPMONSTER_CONFIG, CAPTCHA_KEYWORDS
 
 _GUI_HANDLER_LOCK = threading.Lock()
 _GUI_CAPTCHA_HANDLER: Optional[Callable[[str], str]] = None
@@ -128,10 +128,27 @@ def show_captcha_dialog(device_id: str) -> str:
 
 def handle_captcha_if_needed(device) -> bool:
     """
-    Kiểm tra và xử lý dừng chờ nếu gặp Captcha.
-    Trả về True nếu bình thường/đã giải, False nếu người dùng chọn bỏ qua.
+    Kiểm tra và xử lý nếu gặp Captcha.
+    Khi bật CapMonster: tự động giải qua API, thất bại hoặc thiếu API Key thì bỏ qua thiết bị luôn (không dừng popup).
     """
     if is_captcha_present(device):
+        if CAPMONSTER_CONFIG.get("enabled", True):
+            from core.capmonster import solve_captcha_on_device
+
+            print(f"\n[⚠️ {device.device_id}] PHÁT HIỆN CAPTCHA! Đang tự giải bằng CapMonster...", flush=True)
+            solved = solve_captcha_on_device(
+                device,
+                api_key=str(CAPMONSTER_CONFIG.get("api_key", "") or ""),
+                api_url=str(CAPMONSTER_CONFIG.get("api_url", "https://api.capmonster.cloud") or ""),
+                timeout=float(CAPMONSTER_CONFIG.get("timeout", 60.0) or 60.0),
+            )
+            if solved:
+                print(f"[{device.device_id}] [CapMonster] Đã giải Captcha thành công! Tiếp tục phiên...", flush=True)
+                time.sleep(1.5)
+                return True
+            print(f"[{device.device_id}] [CapMonster] Giải Captcha thất bại -> bỏ qua thiết bị.", flush=True)
+            return False
+
         print(f"\n[⚠️ {device.device_id}] PHÁT HIỆN CAPTCHA! Tạm dừng để bạn xử lý trên điện thoại...", flush=True)
         action = show_captcha_dialog(device.device_id)
         if action == "skip":
