@@ -162,12 +162,12 @@ def _submit_email_continue(device, log: Callable[[str], None]) -> bool:
     tapped = device.wait_and_tap_selector(["Continue", "Next", "Submit", "Sign in"], timeout=10)
     if not tapped:
         log(f"[{device.device_id}] [Reg] Không thấy nút Continue bằng text -> thử gửi phím Enter...")
-    if hasattr(device, "execute_cmd"):
-        try:
-            device.execute_cmd(["shell", "input", "keyevent", "66"], timeout=5)
-            tapped = True
-        except Exception:
-            pass
+        if hasattr(device, "execute_cmd"):
+            try:
+                device.execute_cmd(["shell", "input", "keyevent", "66"], timeout=5)
+                tapped = True
+            except Exception:
+                pass
     return bool(tapped)
 
 

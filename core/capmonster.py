@@ -252,6 +252,28 @@ def _is_still_captcha(device) -> bool:
     return is_captcha_present(device)
 
 
+def _slider_drag(device, sx: int, cy: int, ex: int, duration_ms: int) -> None:
+    """Kéo thẳng ngang cho slider (tránh Bezier làm lệch trục Y ra khỏi thanh trượt)."""
+    if hasattr(device, "execute_cmd"):
+        try:
+            device.execute_cmd(
+                ["shell", "input", "touchscreen", "swipe", str(sx), str(cy), str(ex), str(cy), str(duration_ms)],
+                timeout=max(8, duration_ms // 1000 + 5),
+            )
+            return
+        except Exception:
+            pass
+    u2_getter = getattr(device, "get_u2", None)
+    u2 = u2_getter() if callable(u2_getter) else None
+    if u2 is not None and hasattr(u2, "swipe"):
+        try:
+            u2.swipe(sx, cy, ex, cy, duration=max(0.3, duration_ms / 1000.0))
+            return
+        except Exception:
+            pass
+    device.swipe(sx, cy, ex, cy, duration=duration_ms)
+
+
 def _solve_slider_captcha(
     device,
     client: CapMonsterClient,
@@ -266,13 +288,10 @@ def _solve_slider_captcha(
         elif attempt == 2:
             sx, ex, dur = max(40, start_x - 30), min(screen_w - 20, end_x + 25), 1150
         else:
-            sx, ex, dur = start_x + 15, min(screen_w - 20, end_x + 20), 900
+            sx, ex, dur = start_x + 15, min(screen_w - 20, end_x + 20), 950
 
-        log(f"[{device.device_id}] [Slider] Kéo thanh trượt lần {attempt}/3: ({sx},{cy}) -> ({ex},{cy})")
-        if attempt <= 2:
-            device.swipe(sx, cy, ex, cy, duration=dur)
-        else:
-            _human_drag(device, sx, cy, ex, cy)
+        log(f"[{device.device_id}] [Slider] Kéo thẳng thanh trượt lần {attempt}/3: ({sx},{cy}) -> ({ex},{cy})")
+        _slider_drag(device, sx, cy, ex, dur)
         time.sleep(2.2)
         if not _is_still_captcha(device):
             return True

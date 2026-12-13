@@ -163,7 +163,7 @@ CAPMONSTER_CONFIG = {
     "timeout": 60.0,
 }
 
-APP_VERSION = "2.1.6"
+APP_VERSION = "2.1.7"
 UPDATE_CONFIG = {
     "app_version": APP_VERSION,
     "manifest_url": "https://raw.githubusercontent.com/phong-bnb/auto_caiconcac_ali/main/version.json",

@@ -1578,7 +1578,14 @@ class EbayAutomationApp(tk.Tk):
         self.update_banner_lbl.configure(
             text=f"🔔 Đã có bản cập nhật mới v{info.version} (bản hiện tại: v{APP_VERSION}){note_part}"
         )
-        self.update_banner.pack(fill=tk.X, pady=(0, 4), before=self.tab_control.winfo_children()[1])
+        first_packed = next(
+            (w for w in self.tab_control.winfo_children() if w is not self.update_banner and w.winfo_manager() == "pack"),
+            None,
+        )
+        if first_packed is not None:
+            self.update_banner.pack(fill=tk.X, pady=(0, 4), before=first_packed)
+        else:
+            self.update_banner.pack(fill=tk.X, pady=(0, 4))
         self.append_log(f"[Update] 🔔 Có bản cập nhật mới v{info.version}! Bấm 'Cập nhật' để nâng cấp.")
 
     def _check_update_in_background(self, *, notify_if_latest: bool = False) -> None:

@@ -656,7 +656,7 @@ class SessionAndAliExpressTests(unittest.TestCase):
         ), patch("core.capmonster.time.sleep"):
             ok_slider = solve_captcha_on_device(device, "cm-key", client=fake_client, log_fn=lambda _m: None)
         self.assertTrue(ok_slider)
-        device.swipe.assert_called_once()
+        device.execute_cmd.assert_called_once()
 
         # Grid 3x3 test
         device.reset_mock()
