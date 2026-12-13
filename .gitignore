@@ -20,6 +20,7 @@ phone_diagnostic.png
 # Thư mục build & gói phát hành
 build/
 dist/
+dist_*/
 *.spec
 Resources/adb.exe
 Resources/AdbWinApi.dll

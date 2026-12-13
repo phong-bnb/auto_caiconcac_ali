@@ -1,5 +1,5 @@
 {
-  "version": "2.1.4",
-  "download_url": "https://github.com/phong-bnb/auto_caiconcac_ali/releases/download/v2.1.4/AliExpressPhoneAutomation.exe",
-  "notes": "Fix bam nut do 'Got it' (Account unlocked) khi GeckoView miss XML node."
+  "version": "2.1.5",
+  "download_url": "https://github.com/phong-bnb/auto_caiconcac_ali/releases/download/v2.1.5/AliExpressPhoneAutomation.exe",
+  "notes": "Fix keo thanh truot Slider (dung swipe chuan Android + bo goi thua CapMonster cho thanh trang)."
 }

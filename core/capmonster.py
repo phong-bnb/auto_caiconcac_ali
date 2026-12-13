@@ -211,15 +211,15 @@ def _find_slider_track(nodes: List[Any], screen_w: int, screen_h: int) -> Tuple[
     if track_bounds and thumb_bounds:
         tx1, ty1, tx2, ty2 = track_bounds
         bx1, by1, bx2, by2 = thumb_bounds
-        return ((bx1 + bx2) // 2, (by1 + by2) // 2, max(tx2 - 12, bx2 + 80), ty1)
+        return ((bx1 + bx2) // 2, (by1 + by2) // 2, min(screen_w - 20, max(tx2 + 15, bx2 + 80)), ty1)
     if track_bounds:
         tx1, ty1, tx2, ty2 = track_bounds
         cy = (ty1 + ty2) // 2
-        return (tx1 + max(24, (tx2 - tx1) // 12), cy, tx2 - 12, ty1)
+        return (tx1 + max(28, int((tx2 - tx1) * 0.045)), cy, min(screen_w - 20, tx2 + 15), ty1)
     if thumb_bounds:
         bx1, by1, bx2, by2 = thumb_bounds
         cy = (by1 + by2) // 2
-        return ((bx1 + bx2) // 2, cy, int(screen_w * 0.88), by1)
+        return ((bx1 + bx2) // 2, cy, int(screen_w * 0.90), by1)
 
     return (int(screen_w * 0.16), int(screen_h * 0.52), int(screen_w * 0.84), int(screen_h * 0.48))
 
@@ -260,35 +260,19 @@ def _solve_slider_captcha(
     screen_w, screen_h = device.get_screen_size()
     for attempt in range(1, 4):
         nodes = device.ui_nodes()
-        start_x, cy, end_x, top_y = _find_slider_track(nodes, screen_w, screen_h)
-        target_x = end_x
+        start_x, cy, end_x, _ = _find_slider_track(nodes, screen_w, screen_h)
+        if attempt == 1:
+            sx, ex, dur = start_x, end_x, 850
+        elif attempt == 2:
+            sx, ex, dur = max(40, start_x - 30), min(screen_w - 20, end_x + 25), 1150
+        else:
+            sx, ex, dur = start_x + 15, min(screen_w - 20, end_x + 20), 900
 
-        img = _capture_screen_pil(device)
-        if img is not None and top_y > int(screen_h * 0.25):
-            # Nếu phía trên thanh trượt có khung ảnh puzzle, gửi vùng ảnh cho CapMonster phân tích
-            crop_top = max(0, top_y - int(screen_h * 0.35))
-            crop_box = (max(0, start_x - 40), crop_top, min(img.width, end_x + 40), top_y)
-            if crop_box[2] - crop_box[0] > 100 and crop_box[3] - crop_box[1] > 80:
-                try:
-                    cropped = img.crop(crop_box)
-                    sol = client.solve_complex_image(
-                        [pil_image_to_base64(cropped)],
-                        task_class="recognition",
-                        metadata={"Task": "slider"},
-                        timeout=30.0,
-                    )
-                    ans = sol.get("answer")
-                    if isinstance(ans, list) and ans and isinstance(ans[0], dict) and "x" in ans[0]:
-                        cand = crop_box[0] + int(ans[0]["x"])
-                        if start_x + 30 < cand <= end_x + 20:
-                            target_x = cand
-                except CapMonsterError as exc:
-                    log(f"[{device.device_id}] [CapMonster-Slider] Fallback kéo hết thanh ({exc})")
-                except Exception:
-                    pass
-
-        log(f"[{device.device_id}] [CapMonster] Kéo thanh trượt lần {attempt}/3: ({start_x},{cy}) -> ({target_x},{cy})")
-        _human_drag(device, start_x, cy, target_x, cy)
+        log(f"[{device.device_id}] [Slider] Kéo thanh trượt lần {attempt}/3: ({sx},{cy}) -> ({ex},{cy})")
+        if attempt <= 2:
+            device.swipe(sx, cy, ex, cy, duration=dur)
+        else:
+            _human_drag(device, sx, cy, ex, cy)
         time.sleep(2.2)
         if not _is_still_captcha(device):
             return True
