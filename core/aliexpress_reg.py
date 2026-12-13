@@ -10,7 +10,7 @@ import re
 import secrets
 import string
 import time
-from typing import Callable, Optional
+from typing import Callable, List, Optional, Tuple
 import xml.etree.ElementTree as ET
 
 from config import (
@@ -189,6 +189,51 @@ def _acquire_backup_phone(
     return phone
 
 
+def _detect_red_got_it_xy(device) -> Optional[Tuple[int, int]]:
+    """Dò nút đỏ 'Got it' ở bottom-sheet (phòng trường hợp GeckoView không xuất node XML)."""
+    try:
+        u2_getter = getattr(device, "get_u2", None)
+        u2 = u2_getter() if callable(u2_getter) else None
+        if u2 is None:
+            return None
+        img = u2.screenshot()
+        if img is None:
+            return None
+        rgb = img.convert("RGB")
+        w, h = rgb.size
+        px = rgb.load()
+        cx = w // 2
+        red_ys: List[int] = []
+        for y in range(int(h * 0.78), int(h * 0.94), 3):
+            r, g, b = px[cx, y]
+            if r > 180 and g < 75 and b < 75:
+                red_ys.append(y)
+        if len(red_ys) >= 4:
+            return (cx, (red_ys[0] + red_ys[-1]) // 2)
+    except Exception:
+        pass
+    return None
+
+
+def _tap_got_it_button(device, log: Callable[[str], None], *, force_fallback: bool = True) -> bool:
+    """Bấm nút 'Got it' bằng selector, fallback sang nhận diện nút đỏ nếu XML bị miss."""
+    if device.wait_and_tap_selector(["Got it", "Got It", "GOT IT"], timeout=4):
+        return True
+    xy = _detect_red_got_it_xy(device)
+    if xy is not None:
+        log(f"[{device.device_id}] [OTP-Phone] XML miss 'Got it' -> bấm nút đỏ tại ({xy[0]}, {xy[1]})...")
+        device.tap(xy[0], xy[1])
+        time.sleep(0.8)
+        return True
+    if force_fallback:
+        w, h = device.get_screen_size()
+        log(f"[{device.device_id}] [OTP-Phone] Fallback bấm vị trí 'Got it' ({w // 2}, {int(h * 0.87)})...")
+        device.tap(w // 2, int(h * 0.87))
+        time.sleep(0.8)
+        return True
+    return False
+
+
 def _input_phone_code_step(
     device,
     state: RegSessionState,
@@ -327,7 +372,7 @@ def _input_phone_code_step(
         )
         if already_done and "account unlocked" in done_sel.lower():
             log(f"[{device.device_id}] [OTP-Phone] Thấy 'Account unlocked' -> bấm 'Got it' và chờ load xong...")
-            device.wait_and_tap_selector(["Got it", "Got It"], timeout=8)
+            _tap_got_it_button(device, log, force_fallback=True)
             device.wait_for_page_loaded(timeout=15)
             time.sleep(2.0)
         elif already_done and "sign in with email code" in done_sel.lower():
@@ -344,7 +389,7 @@ def _input_phone_code_step(
     )
     if ok_after and ("account unlocked" in after_sel.lower() or "got it" in after_sel.lower()):
         log(f"[{device.device_id}] [OTP-Phone] Thấy 'Account unlocked' -> bấm 'Got it' và chờ load xong...")
-        device.wait_and_tap_selector(["Got it", "Got It"], timeout=8)
+        _tap_got_it_button(device, log, force_fallback=True)
         device.wait_for_page_loaded(timeout=15)
         time.sleep(2.0)
     if brk and "maintenance" in brk.lower():
@@ -359,6 +404,7 @@ def _input_phone_code_step(
         if handle_captcha_if_needed(device):
             ok_after = True
     if not ok_after:
+        _tap_got_it_button(device, log, force_fallback=False)
         still_on_sms, _, _ = device.is_any_element_visible(
             ["Verify with an SMS code", "Verify with an SMS Code"],
             timeout=1.5,
@@ -700,7 +746,7 @@ def register_aliexpress_account(
                 continue
 
             if screen == "account_unlocked":
-                device.wait_and_tap_selector(["Got it", "OK", "Continue"], timeout=5)
+                _tap_got_it_button(device, log, force_fallback=True)
                 time.sleep(2.0)
                 continue
 

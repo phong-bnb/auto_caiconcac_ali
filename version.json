@@ -1,5 +1,5 @@
 {
-  "version": "2.1.3",
-  "download_url": "https://github.com/phong-bnb/auto_caiconcac_ali/releases/download/v2.1.3/AliExpressPhoneAutomation.exe",
-  "notes": "Tich hop CapMonster Cloud API tu dong giai Captcha (Slider + Grid), loi tu bo qua thiet bi."
+  "version": "2.1.4",
+  "download_url": "https://github.com/phong-bnb/auto_caiconcac_ali/releases/download/v2.1.4/AliExpressPhoneAutomation.exe",
+  "notes": "Fix bam nut do 'Got it' (Account unlocked) khi GeckoView miss XML node."
 }
