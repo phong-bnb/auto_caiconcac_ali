@@ -181,6 +181,7 @@ class QueueBoxWidget(ttk.LabelFrame):
         self.on_save_quietly = on_save_quietly
         self.get_active_pool = get_active_pool
         self.line_normalizer = line_normalizer
+        self._last_saved_text: str = ""
 
         bar = ttk.Frame(self)
         bar.pack(fill=tk.X, pady=(0, 4))
@@ -226,6 +227,7 @@ class QueueBoxWidget(ttk.LabelFrame):
             self.text.insert("1.0", "\n".join(lines))
         if was_disabled:
             self.text.configure(state=tk.DISABLED)
+        self._last_saved_text = "\n".join(lines) if lines else ""
         self.refresh_count()
 
     def refresh_count(self) -> None:
@@ -238,8 +240,12 @@ class QueueBoxWidget(ttk.LabelFrame):
         new_text = "\n".join(cleaned)
         if new_text != raw.strip():
             self.set_lines(cleaned)
+            self._last_saved_text = new_text
             self.on_save_quietly()
         else:
+            if new_text != self._last_saved_text:
+                self._last_saved_text = new_text
+                self.on_save_quietly()
             self.refresh_count()
         if log_changes and (dup_cnt > 0 or empty_cnt > 0):
             self.on_log(f"[{self.base_title}] Đã làm sạch: bỏ {dup_cnt} trùng, {empty_cnt} rỗng (còn {len(cleaned)} mục).")
@@ -377,10 +383,12 @@ class EbayAutomationApp(tk.Tk):
         self._cached_scrcpy_path: str = find_scrcpy_executable() or ""
         self._app_icon_photo = None
         self._pending_update: Optional[UpdateInfo] = None
+        self._config_loaded: bool = False
 
         self._build_styles()
         self._build_ui()
         self._load_config()
+        self._config_loaded = True
         self._cached_scrcpy_path = self.scrcpy_path_var.get().strip()
         set_gui_captcha_handler(self._handle_captcha_from_worker)
 
@@ -1525,16 +1533,9 @@ class EbayAutomationApp(tk.Tk):
                     snap = payload
                     if "emails" in snap:
                         self.q_emails.set_lines(snap["emails"])
-                        try:
-                            MAIL_POOL_FILE.write_text(("\n".join(snap["emails"]) + "\n") if snap["emails"] else "", encoding="utf-8")
-                        except Exception:
-                            pass
                     if "phones" in snap:
                         self.q_phones.set_lines(snap["phones"])
-                        try:
-                            PHONE_POOL_FILE.write_text(("\n".join(snap["phones"]) + "\n") if snap["phones"] else "", encoding="utf-8")
-                        except Exception:
-                            pass
+                    self._write_config_quietly()
                 elif kind == "captcha_prompt":
                     dev_id, done_ev, holder = payload
                     res = messagebox.askyesno(
@@ -1685,6 +1686,8 @@ class EbayAutomationApp(tk.Tk):
         self._check_update_in_background(notify_if_latest=True)
 
     def _write_config_quietly(self) -> None:
+        if not getattr(self, "_config_loaded", False):
+            return
         self._sync_rows_to_memory()
         self._get_changer_base_url()
         self._sync_capmonster_config()

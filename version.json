@@ -1,5 +1,5 @@
 {
-  "version": "2.1.7",
-  "download_url": "https://github.com/phong-bnb/auto_caiconcac_ali/releases/download/v2.1.7/AliExpressPhoneAutomation.exe",
-  "notes": "Fix keo thang thanh truot Slider (bo cong Bezier), fix Continue double-Enter va banner Update."
+  "version": "2.1.8",
+  "download_url": "https://github.com/phong-bnb/auto_caiconcac_ali/releases/download/v2.1.8/AliExpressPhoneAutomation.exe",
+  "notes": "Bam 'Got it' nhanh (~4s), giu kho Mail/Phone khong mat khi tat tool, debug slider."
 }

@@ -221,7 +221,7 @@ def _tap_got_it_button(device, log: Callable[[str], None], *, force_fallback: bo
         return True
     xy = _detect_red_got_it_xy(device)
     if xy is not None:
-        log(f"[{device.device_id}] [OTP-Phone] XML miss 'Got it' -> bấm nút đỏ tại ({xy[0]}, {xy[1]})...")
+        log(f"[{device.device_id}] [OTP-Phone] Không thấy text 'Got it' trong XML -> bấm nút đỏ tại ({xy[0]}, {xy[1]})...")
         device.tap(xy[0], xy[1])
         time.sleep(0.8)
         return True
@@ -401,11 +401,25 @@ def _input_phone_code_step(
             time.sleep(2.0)
             return True
 
-    ok_after, after_sel, brk = device.is_any_element_visible(
-        ["Update password", "Account unlocked", "Got it", "Orders", "My Orders"],
-        break_on=["Trouble signing in?", "Page under maintenance", "CAPTCHA Verification", "Sign in with email code"],
-        timeout=30,
-    )
+    ok_after = False
+    after_sel = ""
+    brk = ""
+    for _wait_slice in range(8):
+        ok_after, after_sel, brk = device.is_any_element_visible(
+            ["Update password", "Account unlocked", "Got it", "Orders", "My Orders"],
+            break_on=["Trouble signing in?", "Page under maintenance", "CAPTCHA Verification", "Sign in with email code"],
+            timeout=3.5,
+        )
+        if ok_after or brk:
+            break
+        red_xy = _detect_red_got_it_xy(device)
+        if red_xy is not None:
+            log(f"[{device.device_id}] [OTP-Phone] Phát hiện nút đỏ 'Got it' tại ({red_xy[0]}, {red_xy[1]}) -> bấm ngay...")
+            device.tap(red_xy[0], red_xy[1])
+            device.wait_for_page_loaded(timeout=12)
+            time.sleep(1.5)
+            ok_after = True
+            break
     if ok_after and ("account unlocked" in after_sel.lower() or "got it" in after_sel.lower()):
         log(f"[{device.device_id}] [OTP-Phone] Thấy 'Account unlocked' -> bấm 'Got it' và chờ load xong...")
         _tap_got_it_button(device, log, force_fallback=True)
@@ -694,7 +708,7 @@ def register_aliexpress_account(
         start_ts = time.time()
 
         for step in range(1, 61):
-            if time.time() - start_ts > 600:
+            if time.time() - start_ts > 720:
                 note = note or "Het thoi gian reg tai khoan"
                 return False
 

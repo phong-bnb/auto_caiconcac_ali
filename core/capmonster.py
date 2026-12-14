@@ -17,7 +17,7 @@ try:
 except ImportError:  # pragma: no cover
     Image = None
 
-from config import CAPMONSTER_CONFIG
+from config import BASE_DIR, CAPMONSTER_CONFIG
 
 _BOUNDS_RE = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
 
@@ -252,6 +252,51 @@ def _is_still_captcha(device) -> bool:
     return is_captcha_present(device)
 
 
+def _save_slider_debug(device, nodes: List[Any]) -> None:
+    """Lưu ảnh chụp & node XML khi gặp slider để dễ kiểm tra tọa độ nếu cần."""
+    try:
+        log_dir = BASE_DIR / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        img = _capture_screen_pil(device)
+        if img is not None:
+            img.save(log_dir / "last_slider_debug.png")
+        lines: List[str] = []
+        for n in nodes:
+            if not hasattr(n, "get"):
+                continue
+            b = str(n.get("bounds", "") or "")
+            lbl = _node_label(n)
+            rid = str(n.get("resource-id", "") or "")
+            if lbl or rid or b:
+                lines.append(f"{b} | rid={rid} | label={lbl}")
+        (log_dir / "last_slider_nodes.txt").write_text("\n".join(lines), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _touch_hold_straight_drag(device, sx: int, cy: int, ex: int, duration_ms: int) -> bool:
+    u2_getter = getattr(device, "get_u2", None)
+    u2 = u2_getter() if callable(u2_getter) else None
+    if u2 is None or not hasattr(u2, "touch"):
+        return False
+    try:
+        u2.touch.down(sx, cy)
+        time.sleep(0.15)
+        steps = 18
+        step_sleep = max(0.02, (duration_ms / 1000.0) / steps)
+        for i in range(1, steps + 1):
+            t = i / steps
+            ease = 1.0 - (1.0 - t) ** 2
+            cur_x = int(sx + (ex - sx) * ease)
+            u2.touch.move(cur_x, cy)
+            time.sleep(step_sleep)
+        time.sleep(0.08)
+        u2.touch.up(ex, cy)
+        return True
+    except Exception:
+        return False
+
+
 def _slider_drag(device, sx: int, cy: int, ex: int, duration_ms: int) -> None:
     """Kéo thẳng ngang cho slider (tránh Bezier làm lệch trục Y ra khỏi thanh trượt)."""
     if hasattr(device, "execute_cmd"):
@@ -282,16 +327,21 @@ def _solve_slider_captcha(
     screen_w, screen_h = device.get_screen_size()
     for attempt in range(1, 4):
         nodes = device.ui_nodes()
+        if attempt == 1:
+            _save_slider_debug(device, nodes)
         start_x, cy, end_x, _ = _find_slider_track(nodes, screen_w, screen_h)
         if attempt == 1:
             sx, ex, dur = start_x, end_x, 850
         elif attempt == 2:
-            sx, ex, dur = max(40, start_x - 30), min(screen_w - 20, end_x + 25), 1150
+            sx, ex, dur = start_x, min(screen_w - 20, end_x + 20), 950
         else:
-            sx, ex, dur = start_x + 15, min(screen_w - 20, end_x + 20), 950
+            sx, ex, dur = max(40, start_x - 35), min(screen_w - 20, end_x + 25), 1150
 
         log(f"[{device.device_id}] [Slider] Kéo thẳng thanh trượt lần {attempt}/3: ({sx},{cy}) -> ({ex},{cy})")
-        _slider_drag(device, sx, cy, ex, dur)
+        if attempt == 2 and _touch_hold_straight_drag(device, sx, cy, ex, dur):
+            pass
+        else:
+            _slider_drag(device, sx, cy, ex, dur)
         time.sleep(2.2)
         if not _is_still_captcha(device):
             return True
